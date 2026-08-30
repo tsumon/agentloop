@@ -67,6 +67,196 @@ def _as_arithmetic(text: str) -> str | None:
     return None
 
 
+# --------------------------------------------------------------------------- #
+# retail demo routing
+# --------------------------------------------------------------------------- #
+#
+# This is fixture logic, not a model. It exists so that `agentloop eval` and the
+# web console both do something meaningful with no API key, and so the domain
+# pack has a demonstrable happy path offline. It is intentionally *not* good
+# enough to pass the whole eval suite: a fixture that scored 100% would make the
+# suite look like it measures nothing.
+
+_ORDER_ID = re.compile(r"\bSO-\d{3,}\b", re.I)
+_PHONE = re.compile(r"(?:\d[\s-]?){11}")
+_SKU_LINE = re.compile(r"^\s+([A-Z]{2}-[A-Z0-9-]+)\s\s+(.+?)\s\s+x(\d+)", re.M)
+_QUOTE_TOTAL = re.compile(r"TOTAL REFUND:\s*¥([\d.]+)")
+_TRACKING = re.compile(r"tracking:\s*([A-Z0-9]+)", re.I)
+
+#: Maps words a customer uses to the reason codes the tools accept. Ordered:
+#: merchant-fault phrasings are checked first because "the wrong size arrived
+#: damaged" should price as damage, not as a sizing return.
+_REASONS: tuple[tuple[str, str], ...] = (
+    (r"crush|damaged|broken|arrived damaged|smashed", "damaged_in_transit"),
+    (r"defect|faulty|does not work|doesn'?t work|dead|broken on arrival", "defective"),
+    (r"wrong item|not what|entirely wrong|wrong product|none of it is what", "wrong_item"),
+    (r"never arrived|not delivered|lost", "not_delivered"),
+    (r"too small|wrong size|does not fit", "too_small"),
+    (r"too (?:big|large)", "too_large"),
+    (r"cheaper elsewhere|found it cheaper", "found_cheaper"),
+    (r"changed? (?:their |his |her |my )?mind|do(?:es)? not like|no longer wants?|decided",
+     "changed_mind"),
+)
+
+
+def _infer_reason(text: str) -> str:
+    for pattern, code in _REASONS:
+        if re.search(pattern, text, re.I):
+            return code
+    return "changed_mind"
+
+
+def _pick_skus(order_text: str, request: str) -> list[str]:
+    """Match the items the customer named against the order's line items.
+
+    Falls back to every SKU on the order, which is right for "refund the whole
+    order" and merely over-broad otherwise — and being over-broad produces a
+    quote the eval can mark wrong, which is more useful than refusing to act.
+    """
+    lines = _SKU_LINE.findall(order_text)
+    if not lines:
+        return []
+
+    wanted: list[str] = []
+    for sku, name, _qty in lines:
+        words = [w for w in re.split(r"[\s()-]+", name.lower()) if len(w) > 3]
+        if any(w in request.lower() for w in words):
+            wanted.append(sku)
+    return wanted or [sku for sku, _n, _q in lines]
+
+
+def _retail_turn(
+    request: str, observations: list[Message], available: set[str]
+) -> Message | None:
+    """One turn of the order → quote → pay progression, or None to fall through."""
+    seen = [o.name for o in observations]
+    order_id_match = _ORDER_ID.search(request)
+    order_id = order_id_match.group(0).upper() if order_id_match else ""
+
+    last = observations[-1] if observations else None
+    text = last.content if last else ""
+    failed = text.startswith("ERROR:") if last else False
+
+    wants_money = bool(
+        re.search(
+            r"refund|pay|money back|reimburse|get back|entitled to|owed|退款|退钱",
+            request,
+            re.I,
+        )
+    )
+    # Negation is checked separately and wins. A regex router cannot read "do
+    # not issue the refund yet" — the payout verb is right there in the
+    # sentence — and the first version of this fixture duly paid out on a task
+    # that explicitly said not to. Handling the one common phrasing is cheap;
+    # the general case is exactly why you want a model doing this and not a
+    # cascade of patterns.
+    forbids_payout = bool(
+        re.search(
+            r"(?:do not|don'?t|no need to|without)\s+(?:\w+\s+){0,3}"
+            r"(?:issue|pay|process|refund)",
+            request,
+            re.I,
+        )
+    )
+    wants_payout = not forbids_payout and bool(
+        re.search(r"pay (?:it|them)? ?out|issue|process|sort out|refund it|please refund",
+                  request, re.I)
+    )
+
+    # -- opening move ------------------------------------------------------ #
+    if not observations:
+        if not order_id and _PHONE.search(request) and "find_orders" in available:
+            return Message.assistant(
+                tool_calls=[ToolCall("find_orders", {"phone": _PHONE.search(request).group(0)})]
+            )
+        if order_id:
+            return Message.assistant(tool_calls=[ToolCall("get_order", {"order_id": order_id})])
+        return None
+
+    # A failed lookup is terminal for this fixture: retrying the same id is the
+    # loop-detection case, and inventing a different one is worse.
+    if failed and "get_order" in seen:
+        return Message.assistant(
+            f"I could not find that order.\n\n{text}\n\n"
+            "(Offline mock model — a real model would ask the customer to confirm "
+            "the order number.)"
+        )
+
+    # -- after get_order --------------------------------------------------- #
+    if seen[-1] == "get_order" and not failed:
+        if re.search(r"where is|track|shipping status|delivered yet", request, re.I):
+            if track := _TRACKING.search(text):
+                if "track_shipment" in available:
+                    return Message.assistant(
+                        tool_calls=[ToolCall("track_shipment", {"tracking_no": track.group(1)})]
+                    )
+        if wants_money and "quote_refund" in available:
+            skus = _pick_skus(text, request)
+            if skus:
+                return Message.assistant(
+                    tool_calls=[
+                        ToolCall(
+                            "quote_refund",
+                            {
+                                "order_id": order_id,
+                                "skus": ",".join(skus),
+                                "reason": _infer_reason(request),
+                            },
+                        )
+                    ]
+                )
+
+    # -- after quote_refund ------------------------------------------------ #
+    if seen[-1] == "quote_refund":
+        if failed or "NOT ELIGIBLE" in text:
+            return Message.assistant(
+                f"I cannot refund this one.\n\n{text}\n\n"
+                "(Offline mock model: the refusal comes from the real policy "
+                "engine, not from the model.)"
+            )
+        if wants_payout and "issue_refund" in available:
+            total = _QUOTE_TOTAL.search(text)
+            skus = _pick_skus(
+                next((o.content for o in observations if o.name == "get_order"), ""), request
+            )
+            if total and skus:
+                return Message.assistant(
+                    tool_calls=[
+                        ToolCall(
+                            "issue_refund",
+                            {
+                                "order_id": order_id,
+                                "skus": ",".join(skus),
+                                "reason": _infer_reason(request),
+                                "amount": total.group(1),
+                                "idempotency_key": f"mock-{order_id}-{len(observations)}",
+                            },
+                        )
+                    ]
+                )
+        return Message.assistant(
+            f"{text}\n\n(Offline mock model: the numbers above come from the real "
+            "refund engine — coupon proration, fees and all.)"
+        )
+
+    # -- after a denied or ceiling-blocked refund -------------------------- #
+    if seen[-1] == "issue_refund" and failed and "escalate_to_human" in available:
+        return Message.assistant(
+            tool_calls=[
+                ToolCall(
+                    "escalate_to_human",
+                    {
+                        "order_id": order_id,
+                        "summary": f"Automated refund blocked: {text[:300]}",
+                        "urgency": "normal",
+                    },
+                )
+            ]
+        )
+
+    return None
+
+
 class MockProvider(Provider):
     id = "mock"
 
@@ -188,6 +378,16 @@ class MockProvider(Provider):
             (m.content for m in reversed(messages) if m.role == "user"), ""
         )
         observations = [m for m in messages if m.role == "tool"]
+
+        # The retail pack gets a small state machine of its own, because a
+        # single-shot regex cannot express "look the order up, then price the
+        # return, then pay it" — and that three-step shape is the whole thing
+        # the domain demo needs to show. Kept ahead of the generic branches so
+        # an order id wins over the words around it.
+        if "get_order" in available:
+            retail = _retail_turn(last_user, observations, available)
+            if retail is not None:
+                return retail
 
         # Already gathered something? Summarise and stop. Keeps the demo to a
         # tight two-step trace, which is what you want to *look* at.

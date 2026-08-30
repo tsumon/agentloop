@@ -1,0 +1,104 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentloop"
+version = "0.1.0"
+description = "A hand-written agent runtime: ReAct loop, pluggable providers, sandboxed tools, and evals that grade side effects."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "mac" }]
+keywords = ["agent", "llm", "tool-calling", "react", "evals"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries",
+]
+
+# The core has exactly one runtime dependency, and that is a deliberate design
+# constraint rather than an accident. Every layer this project is about — the
+# loop, the guards, the tool schemas, the retry policy — is code you can read in
+# this repository, not configuration handed to a framework. `httpx` is here
+# because writing an async HTTP client with connection pooling and timeouts from
+# scratch would demonstrate nothing.
+dependencies = [
+    "httpx>=0.24",
+]
+
+[project.optional-dependencies]
+# The web console. Kept optional so `pip install agentloop` for library use does
+# not drag in a web framework.
+server = [
+    "fastapi>=0.100",
+    "uvicorn[standard]>=0.23",
+]
+dev = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.21",
+    "ruff>=0.1",
+    "mypy>=1.5",
+]
+all = [
+    "agentloop[server,dev]",
+]
+
+[project.scripts]
+agentloop = "agentloop.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/tsumon/agentloop"
+Issues = "https://github.com/tsumon/agentloop/issues"
+
+[tool.hatch.build.targets.wheel]
+# `web/` lives inside the package directory, so the HTML console ships with the
+# wheel automatically. An explicit force-include here would add it a second time
+# and the build fails on the duplicate path.
+packages = ["src/agentloop"]
+
+# --------------------------------------------------------------------------- #
+# tooling
+# --------------------------------------------------------------------------- #
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "RUF"]
+ignore = [
+    # Long lines in comments are usually prose explaining a decision, and
+    # rewrapping them to satisfy a linter makes them harder to read.
+    "E501",
+    # `raise ... from None` is used deliberately when re-raising a library error
+    # as a tool error: the original traceback is noise the model would have to
+    # read past.
+    "B904",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert on private state on purpose — the idempotency ledger is not part
+# of the public surface but is exactly what needs checking.
+"tests/*" = ["SLF001", "S101"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/agentloop"]
+strict_optional = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+# Not `strict = true`: the provider layer deals in untyped JSON from the wire,
+# and annotating every intermediate dict as `dict[str, Any]` adds noise without
+# catching anything. The typed boundary is `types.py`, which is where errors
+# would actually matter.
+disallow_untyped_defs = false
+
+# pytest configuration lives in `pytest.ini`, not here. Defining it in both
+# places is a trap: `pytest.ini` silently wins, so edits made in pyproject.toml
+# appear to do nothing.

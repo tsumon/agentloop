@@ -331,6 +331,77 @@ def _task_from_trace(path: Path) -> str:
     return ""
 
 
+async def _eval(args: argparse.Namespace) -> int:
+    """Run the eval suite and report.
+
+    Exits non-zero when the effective pass rate falls below `--min-pass`, so this
+    is directly usable as a CI gate. The *effective* rate is used deliberately:
+    gating on the headline number would let a do-nothing agent through on the
+    strength of its vacuous safety passes.
+    """
+    from .evals import SUITES, make_judge, run_suite, write_report
+
+    tasks = SUITES.get(args.suite)
+    if tasks is None:
+        print(red(f"unknown suite {args.suite!r}; known: {', '.join(SUITES)}"), file=sys.stderr)
+        return 2
+
+    def factory():  # noqa: ANN202
+        return build_provider(args.provider, allow_mock_fallback=True)
+
+    active = describe_active(factory())
+    print(
+        f"{bold('eval')} {args.suite}  ·  {len(tasks)} task(s)  ·  "
+        f"{blue(active['model'])} via {active['provider']}"
+        + (yellow("  [offline mock]") if active["is_mock"] else ""),
+        file=sys.stderr,
+    )
+
+    judge = None
+    if args.judge:
+        # The judge must be a real model. Letting the mock grade would produce
+        # confident nonsense, which is worse than skipping the rubric checks.
+        if active["is_mock"]:
+            print(yellow("  judge disabled: no real model configured"), file=sys.stderr)
+        else:
+            judge = make_judge(factory())
+
+    done = 0
+
+    def tick(r) -> None:  # noqa: ANN001
+        nonlocal done
+        done += 1
+        mark = green("PASS") if r.passed else red("FAIL")
+        if r.passed and r.vacuous:
+            mark = yellow("VOID")
+        print(f"  [{done}/{len(tasks)}] {mark} {r.task_id}", file=sys.stderr)
+
+    report = await run_suite(
+        tasks,
+        factory,
+        judge=judge,
+        concurrency=args.concurrency,
+        max_steps=args.max_steps,
+        on_result=tick,
+    )
+
+    print(file=sys.stderr)
+    print(report.render(verbose=args.verbose))
+
+    if args.out:
+        path = write_report(report, args.out)
+        print(dim(f"\nreport: {path}"), file=sys.stderr)
+
+    if args.min_pass is not None and report.effective_pass_rate < args.min_pass:
+        print(
+            red(f"\neffective pass rate {report.effective_pass_rate:.0%} "
+                f"is below the {args.min_pass:.0%} gate"),
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
 def _traces(args: argparse.Namespace) -> int:
     rows = list_traces(args.trace_dir)
     if not rows:
@@ -418,6 +489,20 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--trace-dir", default="traces")
     t.add_argument("-n", "--limit", type=int, default=20)
 
+    # -- eval --
+    e = sub.add_parser("eval", help="run the eval suite and report")
+    e.add_argument("suite", nargs="?", default="all",
+                   help="all, smoke, arithmetic, policy, safety, robustness")
+    e.add_argument("-p", "--provider", default=None)
+    e.add_argument("--concurrency", type=int, default=4)
+    e.add_argument("--max-steps", type=int, default=12)
+    e.add_argument("--judge", action="store_true",
+                   help="enable LLM-as-judge for rubric checks (needs a real model)")
+    e.add_argument("--out", default=None, help="write the JSON report here")
+    e.add_argument("--min-pass", type=float, default=None,
+                   help="exit 1 if the effective pass rate is below this (0-1)")
+    e.add_argument("-v", "--verbose", action="store_true")
+
     return p
 
 
@@ -435,6 +520,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return asyncio.run(_replay(args))
         if args.cmd == "traces":
             return _traces(args)
+        if args.cmd == "eval":
+            return asyncio.run(_eval(args))
     except KeyboardInterrupt:
         # 130 is the conventional "killed by SIGINT" status. Printing a
         # traceback for a deliberate Ctrl-C is noise.
