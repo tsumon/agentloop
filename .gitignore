@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# 测试与类型检查缓存
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Agent 运行时产物：沙箱工作目录与 trace 落盘
+# 这些是运行时生成的，不属于源码
+workspace/
+traces/
+*.trace.jsonl
+
+# 密钥：本项目设计上「无 key 也能跑」，仓库里绝不允许出现真 key
+.env
+.env.*
+!.env.example
+
+# 编辑器 / 操作系统
+.DS_Store
+.idea/
+.vscode/
+*.swp

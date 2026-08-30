@@ -1,0 +1,1087 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentloop — run console</title>
+<style>
+/* ---------------------------------------------------------------------------
+   Design notes, since a reviewer will ask.
+
+   This is an instrument panel for a control loop, so it borrows from chart
+   recorders and logic analysers rather than from chat UIs. Two consequences:
+
+   * The step ribbon is the hero. The loop's whole claim is "every run ends for
+     a named reason and you can see where the time went", so time allocation is
+     drawn, not tabulated: each step is a segment scaled by its own wall clock,
+     split into model time and tool time, with guards as tick marks above it.
+   * Ground is paper, not terminal black. The data is dense and mostly read
+     after the fact; ink-on-paper survives that better than a dark console, and
+     the signal colours below stay legible against it.
+
+   Colour is semantic and never decorative. Four inks map to the four things
+   that can happen in a step: model, tool, guard, error.
+--------------------------------------------------------------------------- */
+:root {
+  color-scheme: light;
+
+  --paper:      #eceef1;
+  --paper-2:    #f6f7f9;
+  --card:       #ffffff;
+  --rule:       #d3d7de;
+  --rule-soft:  #e3e6ea;
+
+  --ink:        #14181f;
+  --ink-2:      #4a5261;
+  --ink-3:      #7b8494;
+
+  --model:      #3b3fca;
+  --model-bg:   #ecedfb;
+  --tool:       #0f766e;
+  --tool-bg:    #e3f2f0;
+  --guard:      #a35709;
+  --guard-bg:   #fbeedd;
+  --error:      #b3261e;
+  --error-bg:   #fbe9e7;
+
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo,
+          Consolas, "Liberation Mono", monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+          "Noto Sans SC", sans-serif;
+
+  --step: 4px;
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 14px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Hairline grid, very faint. Reads as engineering paper without becoming a
+   texture you have to look past. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(20,24,31,.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20,24,31,.028) 1px, transparent 1px);
+  background-size: 32px 32px;
+  z-index: 0;
+}
+
+.shell {
+  position: relative;
+  z-index: 1;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px 20px 64px;
+}
+
+/* -- header ---------------------------------------------------------------- */
+
+header.top {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.wordmark {
+  font-family: var(--mono);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  margin: 0;
+}
+.wordmark span { color: var(--ink-3); font-weight: 400; }
+
+.tagline {
+  color: var(--ink-2);
+  font-size: 13px;
+  margin: 0;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.badges { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: .01em;
+  padding: 3px 7px;
+  border: 1px solid var(--rule);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.badge b { color: var(--ink); font-weight: 600; }
+.badge.live   { border-color: var(--tool);  color: var(--tool);  background: var(--tool-bg); }
+.badge.mockup { border-color: var(--guard); color: var(--guard); background: var(--guard-bg); }
+
+/* -- composer -------------------------------------------------------------- */
+
+.composer {
+  margin: 22px 0 0;
+  background: var(--card);
+  border: 1px solid var(--rule);
+}
+
+.composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 82px;
+  resize: vertical;
+  border: 0;
+  padding: 14px 16px;
+  font: 400 15px/1.5 var(--sans);
+  color: var(--ink);
+  background: transparent;
+}
+.composer textarea:focus { outline: none; }
+.composer textarea::placeholder { color: var(--ink-3); }
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px 9px 16px;
+  border-top: 1px solid var(--rule-soft);
+  background: var(--paper-2);
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.field select, .field input[type=number] {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--rule);
+  padding: 3px 5px;
+}
+.field input[type=number] { width: 58px; }
+
+.spacer { flex: 1 1 auto; }
+
+button {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 6px 14px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper-2);
+  cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--model); border-color: var(--model); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.ghost {
+  background: transparent;
+  color: var(--ink-2);
+  border-color: var(--rule);
+}
+button.ghost:hover:not(:disabled) {
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--ink-2);
+}
+
+:focus-visible { outline: 2px solid var(--model); outline-offset: 2px; }
+
+/* -- examples -------------------------------------------------------------- */
+
+.examples {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0 0;
+}
+.examples button {
+  border: 1px dashed var(--rule);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11px;
+  padding: 4px 9px;
+}
+.examples button:hover:not(:disabled) {
+  border-style: solid;
+  border-color: var(--model);
+  background: var(--model-bg);
+  color: var(--model);
+}
+
+/* -- tool palette ---------------------------------------------------------- */
+
+details.tools {
+  margin-top: 14px;
+  border: 1px solid var(--rule);
+  background: var(--card);
+}
+details.tools > summary {
+  cursor: pointer;
+  padding: 8px 14px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  list-style: none;
+}
+details.tools > summary::-webkit-details-marker { display: none; }
+details.tools > summary::before { content: "▸ "; color: var(--ink-3); }
+details.tools[open] > summary::before { content: "▾ "; }
+
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(258px, 1fr));
+  gap: 1px;
+  background: var(--rule-soft);
+  border-top: 1px solid var(--rule-soft);
+}
+.tool-item {
+  background: var(--card);
+  padding: 10px 13px;
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+.tool-item label {
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+.tool-item p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.danger-flag {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 0 4px;
+  margin-left: 5px;
+}
+.danger-flag.write { color: var(--error); border: 1px solid var(--error); background: var(--error-bg); }
+.danger-flag.read  { color: var(--guard); border: 1px solid var(--guard); background: var(--guard-bg); }
+
+/* -- the ribbon: signature element ---------------------------------------- */
+
+.ribbon-wrap {
+  margin-top: 26px;
+  opacity: 0;
+  transition: opacity .25s;
+}
+.ribbon-wrap.on { opacity: 1; }
+
+.ribbon-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  margin-bottom: 7px;
+}
+.ribbon-head .key { display: flex; gap: 11px; margin-left: auto; }
+.ribbon-head .key i {
+  display: inline-block;
+  width: 8px; height: 8px;
+  margin-right: 4px;
+  vertical-align: baseline;
+}
+.k-model { background: var(--model); }
+.k-tool  { background: var(--tool);  }
+.k-idle  { background: var(--rule);  }
+
+.ribbon {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 46px;
+  padding: 7px 8px;
+  background: var(--card);
+  border: 1px solid var(--rule);
+}
+
+.seg {
+  position: relative;
+  min-width: 3px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: var(--rule);
+  transition: flex-grow .3s ease;
+}
+.seg .bar-model { background: var(--model); }
+.seg .bar-tool  { background: var(--tool);  }
+.seg .bar-model, .seg .bar-tool { width: 100%; }
+
+.seg .n {
+  position: absolute;
+  top: -1px; left: 3px;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--ink-3);
+}
+.seg .ticks {
+  position: absolute;
+  top: -6px; left: 0; right: 0;
+  height: 4px;
+  display: flex;
+  gap: 2px;
+}
+.seg .ticks i { width: 4px; height: 4px; background: var(--guard); }
+.seg .ticks i.err { background: var(--error); }
+.seg.active { outline: 1px solid var(--ink); outline-offset: 1px; }
+
+/* -- transcript ------------------------------------------------------------ */
+
+.stream { margin-top: 26px; display: flex; flex-direction: column; gap: 1px; }
+
+.row {
+  background: var(--card);
+  border: 1px solid var(--rule-soft);
+  border-left: 3px solid var(--rule);
+  padding: 11px 15px;
+  animation: rise .18s ease-out;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .row { animation: none; }
+  .seg { transition: none; }
+}
+
+.row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.row-head .who { font-weight: 600; letter-spacing: .02em; }
+.row-head .t { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+.row.step   { border-left-color: var(--ink);   background: var(--paper-2); padding: 7px 15px; }
+.row.assist { border-left-color: var(--model); }
+.row.tool   { border-left-color: var(--tool);  }
+.row.guard  { border-left-color: var(--guard); background: var(--guard-bg); }
+.row.err    { border-left-color: var(--error); background: var(--error-bg); }
+.row.final  { border-left-color: var(--ink); border-color: var(--ink); }
+
+.row.step .row-head .who { color: var(--ink); }
+.row.assist .who { color: var(--model); }
+.row.tool   .who { color: var(--tool);   }
+.row.guard  .who { color: var(--guard);  }
+.row.err    .who { color: var(--error);  }
+
+.body { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.body:empty { display: none; }
+
+.row.assist .body { color: var(--ink); }
+.row.final .body { font-size: 15px; }
+
+.caret {
+  display: inline-block;
+  width: 7px; height: 1.05em;
+  background: var(--model);
+  vertical-align: text-bottom;
+  animation: blink 1.05s steps(2, start) infinite;
+}
+@keyframes blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
+
+pre.io {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: var(--paper-2);
+  border: 1px solid var(--rule-soft);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+}
+pre.io.args { border-left: 2px solid var(--rule); }
+pre.io.bad  { background: var(--error-bg); border-color: var(--error); color: #7f1d1d; }
+
+.pill {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border: 1px solid currentColor;
+}
+.pill.ok  { color: var(--tool);  }
+.pill.bad { color: var(--error); }
+
+/* -- approval prompt ------------------------------------------------------- */
+
+.approve {
+  margin-top: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--error);
+  background: var(--error-bg);
+}
+.approve p { margin: 0 0 8px; font-size: 12.5px; color: #7f1d1d; }
+.approve .acts { display: flex; gap: 7px; }
+.approve button { font-size: 11px; padding: 5px 11px; }
+.approve button.allow { background: var(--error); border-color: var(--error); }
+.approve button.deny  { background: transparent; color: var(--ink-2); border-color: var(--rule); }
+.approve.settled { opacity: .55; }
+.approve.settled .acts { display: none; }
+
+/* -- footer readout -------------------------------------------------------- */
+
+.readout {
+  position: sticky;
+  bottom: 0;
+  margin-top: 22px;
+  display: flex;
+  gap: 0;
+  flex-wrap: wrap;
+  background: var(--ink);
+  color: var(--paper-2);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.readout .cell {
+  padding: 8px 13px;
+  border-right: 1px solid rgba(255,255,255,.12);
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.readout .cell k { color: rgba(255,255,255,.5); }
+.readout .cell v { font-variant-numeric: tabular-nums; }
+.readout .cell.stop v { font-weight: 600; }
+.readout .cell.stop.final_answer  v { color: #6ee7b7; }
+.readout .cell.stop.error         v { color: #fca5a5; }
+.readout .cell.stop.loop_detected v,
+.readout .cell.stop.max_steps     v,
+.readout .cell.stop.timeout       v,
+.readout .cell.stop.token_budget  v { color: #fcd34d; }
+.readout .spacer { border-right: 0; }
+.readout .cell.trace a { color: #a5b4fc; }
+
+.empty {
+  margin-top: 26px;
+  padding: 34px 20px;
+  border: 1px dashed var(--rule);
+  text-align: center;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.empty code { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+
+footer.fine {
+  margin-top: 28px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+footer.fine a { color: var(--ink-2); }
+
+@media (max-width: 620px) {
+  .shell { padding: 18px 13px 48px; }
+  .ribbon { height: 38px; }
+  .readout { font-size: 10px; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <header class="top">
+    <h1 class="wordmark">agentloop<span>/console</span></h1>
+    <p class="tagline">
+      A hand-written ReAct loop. Every model call, tool call and guard decision
+      is an event — this page is just a subscriber.
+    </p>
+    <div class="badges" id="badges" aria-live="polite"></div>
+  </header>
+
+  <form class="composer" id="form">
+    <label class="sr" for="task" hidden>Task</label>
+    <textarea id="task" name="task" placeholder="Ask for something that needs a tool. Try: what is 12.5% of 3,200, and what day is it today?" required></textarea>
+    <div class="composer-bar">
+      <span class="field">
+        <label for="provider">provider</label>
+        <select id="provider"></select>
+      </span>
+      <span class="field">
+        <label for="steps">max&nbsp;steps</label>
+        <input type="number" id="steps" value="12" min="1" max="24">
+      </span>
+      <span class="field">
+        <label for="approval">approval</label>
+        <select id="approval">
+          <option value="dangerous" selected>dangerous only</option>
+          <option value="never">never ask</option>
+          <option value="always">every call</option>
+        </select>
+      </span>
+      <span class="field">
+        <label for="stream"><input type="checkbox" id="stream" checked> stream</label>
+      </span>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="stop" disabled>Stop</button>
+      <button type="submit" id="go">Run</button>
+    </div>
+  </form>
+
+  <div class="examples" id="examples"></div>
+
+  <details class="tools">
+    <summary id="tools-summary">Tools</summary>
+    <div class="tool-grid" id="tool-grid"></div>
+  </details>
+
+  <section class="ribbon-wrap" id="ribbon-wrap" aria-hidden="true">
+    <div class="ribbon-head">
+      <span>step time</span>
+      <span class="key">
+        <span><i class="k-model"></i>model</span>
+        <span><i class="k-tool"></i>tools</span>
+        <span><i class="k-idle"></i>loop</span>
+      </span>
+    </div>
+    <div class="ribbon" id="ribbon"></div>
+  </section>
+
+  <main class="stream" id="stream" aria-live="polite" aria-relevant="additions"></main>
+
+  <div class="empty" id="empty">
+    No run yet. With no API key set this uses the offline mock provider, so the
+    loop, the guards and the tool sandbox all still work — set
+    <code>OPENAI_API_KEY</code> (or any other) and restart to use a real model.
+  </div>
+
+  <div class="readout" id="readout" hidden>
+    <span class="cell stop" id="r-stop"><k>stop</k><v>—</v></span>
+    <span class="cell"><k>steps</k><v id="r-steps">0</v></span>
+    <span class="cell"><k>tools</k><v id="r-tools">0</v></span>
+    <span class="cell"><k>tokens</k><v id="r-tokens">0</v></span>
+    <span class="cell"><k>cost</k><v id="r-cost">$0</v></span>
+    <span class="cell"><k>wall</k><v id="r-wall">0ms</v></span>
+    <span class="cell spacer" style="flex:1 1 auto"></span>
+    <span class="cell"><k>run</k><v id="r-id">—</v></span>
+  </div>
+
+  <footer class="fine">
+    Six named stop reasons: <code>final_answer</code>, <code>max_steps</code>,
+    <code>token_budget</code>, <code>timeout</code>, <code>loop_detected</code>,
+    <code>error</code>. A run that ends any other way is a bug.
+    &nbsp;·&nbsp; <a href="/docs">OpenAPI</a>
+  </footer>
+
+</div>
+
+<script>
+"use strict";
+
+/* ---------------------------------------------------------------------------
+   Wiring notes.
+
+   `EventSource` cannot POST, and the task does not belong in a query string,
+   so the stream is read off `fetch` with a hand-rolled SSE parser. That is
+   ~20 lines and removes a dependency; the only subtlety is that frames split
+   across chunk boundaries, hence the retained buffer.
+
+   State is deliberately flat and rebuilt per run. There is no framework here
+   because there is no shared mutable state worth managing: events arrive in
+   order, and each one appends or updates exactly one node.
+--------------------------------------------------------------------------- */
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  form: $("form"), task: $("task"), go: $("go"), stop: $("stop"),
+  provider: $("provider"), steps: $("steps"), approval: $("approval"),
+  stream: $("stream"), badges: $("badges"), examples: $("examples"),
+  toolGrid: $("tool-grid"), toolsSummary: $("tools-summary"),
+  ribbonWrap: $("ribbon-wrap"), ribbon: $("ribbon"),
+  out: $("stream"), empty: $("empty"), readout: $("readout"),
+  rStop: $("r-stop"), rSteps: $("r-steps"), rTools: $("r-tools"),
+  rTokens: $("r-tokens"), rCost: $("r-cost"), rWall: $("r-wall"), rId: $("r-id"),
+};
+
+const EXAMPLES = [
+  "What is 12.5% of 3,200, and what day is it today?",
+  "List the files in the workspace, then read whichever one looks like notes.",
+  "Compute the compound interest on 50000 at 4.3% for 7 years, then write the result to interest.txt",
+  "Use python to find the first 8 happy numbers, and explain the rule you applied.",
+];
+
+let ctrl = null;          // AbortController for the in-flight run
+let run = null;           // per-run state
+
+/* -- small helpers -------------------------------------------------------- */
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const ms = (n) => n == null ? "—" : n < 1000 ? `${Math.round(n)}ms` : `${(n / 1000).toFixed(2)}s`;
+
+const money = (n) => !n ? "$0" : n < 0.01 ? `$${n.toFixed(5)}` : `$${n.toFixed(4)}`;
+
+const num = (n) => (n ?? 0).toLocaleString("en-US");
+
+function pretty(v) {
+  if (v == null) return "";
+  if (typeof v === "string") return v;
+  try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+}
+
+function clip(s, max = 1400) {
+  s = String(s ?? "");
+  return s.length > max ? s.slice(0, max) + `\n… ${num(s.length - max)} more characters` : s;
+}
+
+/* -- introspection: provider badge + tool palette ------------------------- */
+
+async function loadProviders() {
+  let body;
+  try {
+    body = await (await fetch("/api/providers")).json();
+  } catch {
+    els.badges.innerHTML = `<span class="badge mockup">server unreachable</span>`;
+    return;
+  }
+
+  const a = body.active || {};
+  els.badges.innerHTML = `
+    <span class="badge ${a.is_mock ? "mockup" : "live"}">
+      ${a.is_mock ? "offline mock" : "live model"}
+    </span>
+    <span class="badge"><b>${esc(a.model || "?")}</b></span>
+    <span class="badge">ctx <b>${num(a.context_window)}</b></span>
+    ${a.priced ? "" : `<span class="badge">unpriced</span>`}`;
+
+  els.provider.innerHTML =
+    `<option value="">auto (${esc(a.provider || "mock")})</option>` +
+    (body.available || []).map((p) => {
+      const usable = p.configured || p.local;
+      const note = p.configured ? "" : p.local ? " · local" : ` · needs ${p.env_key}`;
+      return `<option value="${esc(p.id)}"${usable ? "" : " disabled"}>${esc(p.label)}${note}</option>`;
+    }).join("");
+}
+
+async function loadTools() {
+  let body;
+  try {
+    body = await (await fetch("/api/tools")).json();
+  } catch { return; }
+
+  const sb = body.sandbox || {};
+  const off = [
+    sb.root ? null : "files",
+    sb.allow_network ? null : "network",
+    sb.allow_python ? null : "python",
+  ].filter(Boolean);
+
+  els.toolsSummary.innerHTML =
+    `Tools <b>${body.tools.length}</b>` +
+    (sb.root ? ` · sandbox <code>${esc(sb.root)}</code>` : "") +
+    (off.length ? ` · disabled: ${off.join(", ")}` : "");
+
+  els.toolGrid.innerHTML = body.tools.map((t) => `
+    <div class="tool-item">
+      <input type="checkbox" id="tool-${esc(t.name)}" value="${esc(t.name)}" checked>
+      <div>
+        <label for="tool-${esc(t.name)}">${esc(t.name)}${
+          t.risk === "write" ? `<span class="danger-flag write">needs approval</span>`
+          : t.risk === "read" ? `<span class="danger-flag read">leaves the machine</span>`
+          : ""
+        }</label>
+        <p>${esc(String(t.description || "").split("\n")[0])}</p>
+      </div>
+    </div>`).join("");
+}
+
+function selectedTools() {
+  const boxes = [...els.toolGrid.querySelectorAll("input[type=checkbox]")];
+  const on = boxes.filter((b) => b.checked).map((b) => b.value);
+  // Sending the full set is the same as sending nothing, and omitting the key
+  // keeps the request honest about "no restriction".
+  return on.length && on.length < boxes.length ? on : null;
+}
+
+/* -- the step ribbon ------------------------------------------------------ */
+
+function ribbonStep(n) {
+  const seg = document.createElement("div");
+  seg.className = "seg active";
+  seg.style.flex = "1 1 0";
+  seg.innerHTML = `<span class="n">${n}</span><span class="ticks"></span>
+                   <span class="bar-tool" style="height:0"></span>
+                   <span class="bar-model" style="height:0"></span>`;
+  [...els.ribbon.querySelectorAll(".seg.active")].forEach((s) => s.classList.remove("active"));
+  els.ribbon.appendChild(seg);
+  els.ribbonWrap.classList.add("on");
+  els.ribbonWrap.setAttribute("aria-hidden", "false");
+  return seg;
+}
+
+function ribbonPaint() {
+  // Widths are proportional to each step's wall time, so a step dominated by a
+  // slow tool is visibly wider. Heights split that step into model vs tool.
+  const steps = run.steps;
+  const total = steps.reduce((a, s) => a + Math.max(s.wall, 1), 0) || 1;
+  steps.forEach((s) => {
+    if (!s.seg) return;
+    s.seg.style.flexGrow = String(Math.max(s.wall, 1) / total * steps.length);
+    s.seg.title = `step ${s.n} · ${ms(s.wall)} — model ${ms(s.llm)}, tools ${ms(s.tool)}`;
+    const span = Math.max(s.wall, 1);
+    s.seg.querySelector(".bar-model").style.height = `${Math.min(100, s.llm / span * 100)}%`;
+    s.seg.querySelector(".bar-tool").style.height  = `${Math.min(100, s.tool / span * 100)}%`;
+  });
+}
+
+function ribbonTick(kind) {
+  const s = run.steps[run.steps.length - 1];
+  if (!s || !s.seg) return;
+  const i = document.createElement("i");
+  if (kind === "error") i.className = "err";
+  s.seg.querySelector(".ticks").appendChild(i);
+}
+
+/* -- transcript rows ------------------------------------------------------ */
+
+function row(kind, who, meta) {
+  const el = document.createElement("article");
+  el.className = `row ${kind}`;
+  el.innerHTML = `<div class="row-head">
+      <span class="who">${esc(who)}</span>
+      <span class="meta">${meta || ""}</span>
+      <span class="t">${new Date().toLocaleTimeString("en-GB")}</span>
+    </div><div class="body"></div>`;
+  els.out.appendChild(el);
+  return el;
+}
+
+function scroll() {
+  if (run && run.pinned) window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+}
+
+/* -- event handlers ------------------------------------------------------- */
+
+const handlers = {
+
+  meta(d) {
+    run.id = d.run_id;
+    els.rId.textContent = d.run_id;
+    els.readout.hidden = false;
+    row("step", "run", `<span class="badge">${esc(d.provider.model)}</span>
+      <span class="badge">${d.tools.length} tools</span>
+      <span class="badge">prompt ${esc(d.prompt_version)}</span>`);
+  },
+
+  step_start(d, ev) {
+    const s = { n: ev.step, wall: 0, llm: 0, tool: 0, t0: performance.now(), seg: ribbonStep(ev.step) };
+    run.steps.push(s);
+    run.assistRow = null;
+    els.rSteps.textContent = String(ev.step);
+  },
+
+  llm_start(d) {
+    run.assistRow = row("assist", "model", `<span class="badge">${esc(d.model)}</span>`);
+    run.assistBody = run.assistRow.querySelector(".body");
+    run.assistText = "";
+    run.assistBody.innerHTML = `<span class="caret"></span>`;
+    scroll();
+  },
+
+  llm_delta(d) {
+    if (!run.assistBody) handlers.llm_start({ model: "" });
+    run.assistText += d.text || "";
+    run.assistBody.innerHTML = esc(run.assistText) + `<span class="caret"></span>`;
+    scroll();
+  },
+
+  llm_message(d, ev) {
+    const s = run.steps[run.steps.length - 1];
+    if (s) { s.llm += d.latency_ms || 0; ribbonPaint(); }
+
+    run.tokens = d.usage ? run.tokens + (d.usage.total_tokens || 0) : run.tokens;
+    run.cost += d.cost_usd || 0;
+    els.rTokens.textContent = num(run.tokens);
+    els.rCost.textContent = money(run.cost);
+
+    const msg = d.message || {};
+    const text = msg.content || "";
+    const calls = msg.tool_calls || [];
+
+    if (!run.assistRow && (text || calls.length)) {
+      run.assistRow = row("assist", "model", "");
+      run.assistBody = run.assistRow.querySelector(".body");
+    }
+    if (run.assistBody) {
+      run.assistBody.innerHTML = esc(text);  // drop the caret; this is final
+      run.assistRow.querySelector(".meta").innerHTML =
+        `<span class="badge">${ms(d.latency_ms)}</span>` +
+        (d.usage ? `<span class="badge">${num(d.usage.total_tokens)} tok</span>` : "") +
+        (calls.length ? `<span class="badge">${calls.length} call${calls.length > 1 ? "s" : ""}</span>` : "");
+      if (!text && !calls.length) run.assistBody.textContent = "(empty response)";
+    }
+    run.assistRow = null;
+    run.assistBody = null;
+    scroll();
+  },
+
+  tool_start(d) {
+    const el = row("tool", d.name, `<span class="badge">running</span>`);
+    el.querySelector(".body").innerHTML =
+      `<pre class="io args">${esc(pretty(d.arguments))}</pre>`;
+    run.toolRows[d.call_id] = el;
+    scroll();
+  },
+
+  tool_end(d) {
+    const el = run.toolRows[d.call_id] || row("tool", d.name, "");
+    const s = run.steps[run.steps.length - 1];
+    if (s) { s.tool += d.latency_ms || 0; ribbonPaint(); }
+
+    run.toolCount += 1;
+    els.rTools.textContent = String(run.toolCount);
+
+    el.querySelector(".meta").innerHTML =
+      `<span class="pill ${d.ok ? "ok" : "bad"}">${d.ok ? "ok" : "failed"}</span>
+       <span class="badge">${ms(d.latency_ms)}</span>`;
+    const body = el.querySelector(".body");
+    body.innerHTML =
+      `<pre class="io args">${esc(pretty(d.arguments))}</pre>` +
+      (d.ok
+        ? `<pre class="io">${esc(clip(d.content))}</pre>`
+        : `<pre class="io bad">${esc(d.error || "failed")}</pre>`);
+    scroll();
+  },
+
+  guard(d, ev) {
+    if (d.guard === "approval_required") return askApproval(d);
+
+    ribbonTick(d.guard === "denied" ? "error" : "guard");
+    const el = row("guard", `guard: ${d.guard}`, "");
+    el.querySelector(".body").textContent = d.detail || "";
+    scroll();
+  },
+
+  error(d) {
+    ribbonTick("error");
+    const el = row("err", d.fatal ? "fatal" : "error", "");
+    el.querySelector(".body").textContent = d.error || "unknown error";
+    scroll();
+  },
+
+  step_end(d, ev) {
+    const s = run.steps[run.steps.length - 1];
+    if (s) { s.wall = performance.now() - s.t0; ribbonPaint(); }
+  },
+
+  run_end(d) {
+    els.rStop.className = `cell stop ${d.stop_reason}`;
+    els.rStop.querySelector("v").textContent = d.stop_reason;
+    els.rWall.textContent = ms(d.elapsed_ms);
+    els.rSteps.textContent = String(d.steps ?? 0);
+    if (d.usage) els.rTokens.textContent = num(d.usage.total_tokens);
+    if (d.cost_usd != null) els.rCost.textContent = money(d.cost_usd);
+
+    const el = row("final", d.stop_reason === "final_answer" ? "answer" : `ended: ${d.stop_reason}`,
+      `<span class="badge">${ms(d.elapsed_ms)}</span>
+       <span class="badge">${d.steps} step${d.steps === 1 ? "" : "s"}</span>`);
+    el.querySelector(".body").textContent = d.output || d.error || "(no output)";
+    scroll();
+  },
+
+  done() { /* stream closed cleanly; finish() does the UI reset */ },
+};
+
+/* -- approval ------------------------------------------------------------- */
+
+function askApproval(d) {
+  const el = run.toolRows[d.call_id] || row("tool", d.name, "");
+  const box = document.createElement("div");
+  box.className = "approve";
+  box.innerHTML = `
+    <p><b>${esc(d.name)}</b> is marked dangerous and is waiting on you.
+       Denying sends the model an error it can recover from.</p>
+    <div class="acts">
+      <button type="button" class="allow">Allow this call</button>
+      <button type="button" class="deny">Deny</button>
+    </div>`;
+  el.appendChild(box);
+
+  const answer = async (approved) => {
+    box.classList.add("settled");
+    box.querySelector("p").innerHTML = approved
+      ? `<b>Allowed.</b> Running ${esc(d.name)}.`
+      : `<b>Denied.</b> The model gets an error and has to find another way.`;
+    try {
+      await fetch(`/api/approve/${encodeURIComponent(run.id)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ call_id: d.call_id, approved }),
+      });
+    } catch { /* the run may have timed out already; the guard event will say so */ }
+  };
+
+  box.querySelector(".allow").onclick = () => answer(true);
+  box.querySelector(".deny").onclick = () => answer(false);
+  box.querySelector(".allow").focus();
+  scroll();
+}
+
+/* -- SSE over fetch ------------------------------------------------------- */
+
+async function* frames(res) {
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+
+    // Frames are terminated by a blank line. Anything after the last one is a
+    // partial frame and has to stay in the buffer.
+    let i;
+    while ((i = buf.indexOf("\n\n")) !== -1) {
+      const block = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      let name = "message", data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event: ")) name = line.slice(7);
+        else if (line.startsWith("data: ")) data = line.slice(6);
+      }
+      if (data) yield [name, JSON.parse(data)];
+    }
+  }
+}
+
+/* -- run lifecycle -------------------------------------------------------- */
+
+function begin() {
+  run = {
+    id: "", steps: [], toolRows: {}, toolCount: 0, tokens: 0, cost: 0,
+    assistRow: null, assistBody: null, assistText: "", pinned: true,
+  };
+  els.empty.hidden = true;
+  els.out.innerHTML = "";
+  els.ribbon.innerHTML = "";
+  els.ribbonWrap.classList.remove("on");
+  els.rStop.className = "cell stop";
+  els.rStop.querySelector("v").textContent = "running";
+  ["rSteps", "rTools"].forEach((k) => (els[k].textContent = "0"));
+  els.rTokens.textContent = "0";
+  els.rCost.textContent = "$0";
+  els.rWall.textContent = "—";
+  els.go.disabled = true;
+  els.stop.disabled = false;
+}
+
+function finish() {
+  els.go.disabled = false;
+  els.stop.disabled = true;
+  ctrl = null;
+  if (els.rStop.querySelector("v").textContent === "running") {
+    els.rStop.querySelector("v").textContent = "stopped";
+  }
+}
+
+els.form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const task = els.task.value.trim();
+  if (!task || ctrl) return;
+
+  begin();
+  ctrl = new AbortController();
+
+  const payload = {
+    task,
+    provider: els.provider.value || null,
+    tools: selectedTools(),
+    max_steps: Number(els.steps.value) || 12,
+    approval_mode: els.approval.value,
+    stream: els.stream.checked,
+  };
+
+  try {
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal,
+    });
+
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try { detail = (await res.json()).detail || detail; } catch {}
+      handlers.error({ error: detail, fatal: true });
+      return finish();
+    }
+
+    for await (const [name, ev] of frames(res)) {
+      const h = handlers[name];
+      if (h) h(ev.data ?? ev, ev);
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") handlers.error({ error: String(err), fatal: true });
+  }
+  finish();
+});
+
+els.stop.addEventListener("click", () => {
+  // Aborting drops the response body, which the server sees as a disconnect and
+  // turns into cancellation of the run. Nothing keeps spending tokens.
+  if (ctrl) ctrl.abort();
+  row("guard", "guard: cancelled", "").querySelector(".body").textContent =
+    "You stopped the run. The server cancelled the loop mid-step.";
+  finish();
+});
+
+// Unpin autoscroll as soon as the reader scrolls up, so reading an earlier tool
+// result is not fought by incoming events.
+window.addEventListener("scroll", () => {
+  if (!run) return;
+  const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
+  run.pinned = atBottom;
+}, { passive: true });
+
+els.task.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") els.form.requestSubmit();
+});
+
+els.examples.innerHTML = EXAMPLES.map((t, i) =>
+  `<button type="button" data-i="${i}">${esc(t.length > 58 ? t.slice(0, 56) + "…" : t)}</button>`).join("");
+els.examples.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  els.task.value = EXAMPLES[Number(b.dataset.i)];
+  els.task.focus();
+});
+
+loadProviders();
+loadTools();
+</script>
+</body>
+</html>
