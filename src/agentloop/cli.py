@@ -61,6 +61,14 @@ yellow = lambda s: _c("33", s)    # noqa: E731
 blue = lambda s: _c("34", s)      # noqa: E731
 
 
+def _pad(text: str, width: int) -> str:
+    """按显示宽度补空格。中日韩字符占两列，用 str.ljust 会把整列拧歪。"""
+    import unicodedata
+
+    w = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    return text + " " * max(0, width - w)
+
+
 def _sandbox_from_args(args: argparse.Namespace) -> SandboxConfig:
     root: Optional[Path] = None if args.no_files else Path(args.workspace).expanduser()
     if root is not None:
@@ -232,21 +240,31 @@ def _doctor(args: argparse.Namespace) -> int:
             continue
         if p["configured"]:
             found = True
-            print(f"  {green('set')}    {p['label']:<18} {dim(str(p['env_key']))}")
+            print(f"  {green('set')}    {_pad(str(p['label']), 22)} {dim(str(p['env_key']))}")
+        elif p.get("self_hosted"):
+            note = str(p["base_url"])
+            if not p.get("native_tools", True):
+                note += dim("   默认走提示词兜底")
+            print(f"  {blue('self')}   {_pad(str(p['label']), 22)} {dim(note)}")
         elif p["local"]:
-            print(f"  {dim('local')}  {p['label']:<18} {dim('no key needed; must be running')}")
+            print(f"  {dim('local')}  {_pad(str(p['label']), 22)} {dim('no key needed; must be running')}")
         else:
-            print(f"  {dim('unset')}  {p['label']:<18} {dim(str(p['env_key']))}")
+            print(f"  {dim('unset')}  {_pad(str(p['label']), 22)} {dim(str(p['env_key']))}")
 
-    if not found:
+    # 只在真的会降级到 mock 时才说这句。显式选了自部署 provider 的人，被告知
+    # 「没找到 API key」只会困惑——他本来就不需要 key。
+    selected = (args.provider or os.getenv("AGENTLOOP_PROVIDER", "")).strip()
+    will_use_mock = not found and not selected
+    if will_use_mock:
         print()
-        print(yellow("  No API key found, so runs use the offline mock provider."))
-        print(dim("  The loop, tools, guards and traces are all real; only the"))
-        print(dim("  model's reasoning is templated. Set any key above to fix."))
+        print(yellow("  没有找到任何 API key，所以运行会使用离线 mock 模型。"))
+        print(dim("  循环、工具、护栏、追踪都是真的，只有模型的推理是模板化的。"))
+        print(dim("  设置上面任意一个 key，或用 --provider 指定自部署端点。"))
 
     print()
     print(bold("overrides"))
-    for var in ("AGENTLOOP_PROVIDER", "AGENTLOOP_MODEL", "AGENTLOOP_WORKSPACE"):
+    for var in ("AGENTLOOP_PROVIDER", "AGENTLOOP_MODEL", "AGENTLOOP_BASE_URL",
+                "AGENTLOOP_PROMPTED_TOOLS", "AGENTLOOP_WORKSPACE"):
         val = os.getenv(var)
         print(f"  {var:<22} {val if val else dim('unset')}")
 
@@ -261,9 +279,51 @@ def _doctor(args: argparse.Namespace) -> int:
     for k, v in active.items():
         print(f"  {k:<22} {v}")
 
+    # 自部署时真去连一下。这是 doctor 唯一会发网络请求的地方，而且只发给内网
+    # 地址：本地探活几乎不花时间，而**「我的 vLLM 起来了吗」正是自部署场景下
+    # 第一个要问的问题**。对云厂商不做——探测要花钱，而且「key 对不对」和
+    # 「服务通不通」混在一起报，反而更难查。
+    if active.get("self_hosted"):
+        from .providers.factory import VENDORS_BY_ID, probe_endpoint
+
+        raw_id = str(active["provider"]).split("+")[0]
+        vendor = VENDORS_BY_ID.get(raw_id)
+        base = (
+            os.getenv(f"{raw_id.upper()}_BASE_URL", "").strip()
+            or os.getenv("AGENTLOOP_BASE_URL", "").strip()
+            or (vendor.base_url if vendor else "")
+        )
+        print()
+        print(bold("endpoint"))
+        print(f"  url                    {base}")
+        res = probe_endpoint(raw_id, base)
+        if res["ok"]:
+            models = res.get("models") or []
+            print(f"  reachable              {green('yes')}")
+            if models:
+                print(f"  models served          {', '.join(models[:6])}")
+                if str(active["model"]) not in models:
+                    print(
+                        yellow(
+                            f"  warning                该端点没在提供 {active['model']!r}；"
+                            "用 --model 或 AGENTLOOP_MODEL 指定上面某个"
+                        )
+                    )
+        else:
+            print(f"  reachable              {red('no')}  {dim(str(res['reason']))}")
+            print(dim("  服务没起来的话，run 会一直重试到超时。先把它拉起来。"))
+
+    if active.get("prompted_tools"):
+        print()
+        print(bold("tool calling"))
+        print(f"  mode                   {yellow('prompted')}（提示词兜底，非原生）")
+        print(dim("  工具描述写进 prompt，调用从文本里解析。更费 token 且只支持串行"))
+        print(dim("  调用，但能让不支持 function calling 的端点照常干活。"))
+        print(dim("  端点其实支持原生调用的话，设 AGENTLOOP_PROMPTED_TOOLS=0 关掉。"))
+
     # 能把 provider 建出来，只证明配置解析得动，不证明那个端点会应答。要把这话
     # 说出来，而不是让人以为已经做过一次健康检查了。
-    if not active["is_mock"]:
+    if not active["is_mock"] and not active.get("self_hosted"):
         print()
         print(dim("  Key found and client built. This does not verify the endpoint"))
         print(dim("  responds — run a task to check that."))

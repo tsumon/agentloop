@@ -287,7 +287,7 @@ if not isinstance(node.func, ast.Name):
 ## 测试
 
 ```bash
-pytest                    # 238 个测试，不联网，不需要 API key
+pytest                    # 270 个测试，不联网，不需要 API key
 ```
 
 最后半句是硬规定。**一个只有在别人的信用卡能用时才跑得起来的测试套件，是没人会跑的

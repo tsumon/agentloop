@@ -6,122 +6,130 @@
 <title>agentloop 控制台</title>
 <style>
 /* ---------------------------------------------------------------------------
-   Design notes, since a reviewer will ask.
+   设计说明——评审一定会问，所以写在这里。
 
-   This is an instrument panel for a control loop, so it borrows from chart
-   recorders and logic analysers rather than from chat UIs. Two consequences:
+   这是一块「控制回路的仪表盘」，参照的是走纸记录仪和逻辑分析仪，不是聊天窗口。
+   由此有两个后果：
 
-   * The step ribbon is the hero. The loop's whole claim is "every run ends for
-     a named reason and you can see where the time went", so time allocation is
-     drawn, not tabulated: each step is a segment scaled by its own wall clock,
-     split into model time and tool time, with guards as tick marks above it.
-   * Ground is paper, not terminal black. The data is dense and mostly read
-     after the fact; ink-on-paper survives that better than a dark console, and
-     the signal colours below stay legible against it.
+   * **步骤条是主角。** 这个循环最核心的主张是「每次运行都以一个具名原因结束，
+     而且你能看见时间花在哪」，所以时间分配是**画出来的**，不是列成表的：每一步
+     是一个按自身墙钟时间等比缩放的区段，纵向拆成模型耗时和工具耗时，护栏作为
+     刻度标记浮在上沿。
+   * **底色是纸，不是终端黑。** 这里的数据密集，而且大多是事后回看的；墨水印在
+     纸上比暗色控制台更经得起长时间阅读，下面那组信号色在浅底上也更立得住。
 
-   Colour is semantic and never decorative. Four inks map to the four things
-   that can happen in a step: model, tool, guard, error.
+   颜色是语义化的，绝不做装饰。四种墨色对应一步之内可能发生的四件事：
+   模型、工具、护栏、错误。
 --------------------------------------------------------------------------- */
 :root {
   color-scheme: light;
 
-  --paper:      #eceef1;
-  --paper-2:    #f6f7f9;
+  /* 纸面。带一点点冷调，避免落进「暖米色 + 衬线体」那个被用滥的模板长相。 */
+  --paper:      #e9ecf0;
+  --paper-2:    #f4f6f8;
   --card:       #ffffff;
-  --rule:       #d3d7de;
-  --rule-soft:  #e3e6ea;
+  --rule:       #cdd3db;
+  --rule-soft:  #e2e6ec;
 
-  --ink:        #14181f;
-  --ink-2:      #4a5261;
-  --ink-3:      #7b8494;
+  --ink:        #10151c;
+  --ink-2:      #454d5c;
+  --ink-3:      #78818f;
 
-  --model:      #3b3fca;
-  --model-bg:   #ecedfb;
-  --tool:       #0f766e;
-  --tool-bg:    #e3f2f0;
-  --guard:      #a35709;
-  --guard-bg:   #fbeedd;
-  --error:      #b3261e;
-  --error-bg:   #fbe9e7;
+  --model:      #3538c9;
+  --model-bg:   #eceefc;
+  --tool:       #0d6f66;
+  --tool-bg:    #e0f1ef;
+  --guard:      #9a5208;
+  --guard-bg:   #fbeddb;
+  --error:      #ad2118;
+  --error-bg:   #fbe8e6;
 
   --mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo,
           Consolas, "Liberation Mono", monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+          "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
           "Noto Sans SC", sans-serif;
 
-  --step: 4px;
+  /* 一套极克制的阴影。目的是把卡片从纸面上「抬起来一毫米」，不是做拟物。 */
+  --lift-1: 0 1px 2px rgba(16, 21, 28, .05);
+  --lift-2: 0 2px 4px rgba(16, 21, 28, .06), 0 8px 16px -8px rgba(16, 21, 28, .10);
+  --ease: cubic-bezier(.2, .7, .3, 1);
 }
 
 * { box-sizing: border-box; }
 
+html { -webkit-text-size-adjust: 100%; }
 html, body { height: 100%; }
 
 body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font: 400 14px/1.55 var(--sans);
+  font: 400 14px/1.6 var(--sans);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* Hairline grid, very faint. Reads as engineering paper without becoming a
-   texture you have to look past. */
+/* 细网格，很淡。读起来像工程纸，但不会变成一层需要费力忽略的纹理。 */
 body::before {
   content: "";
   position: fixed;
   inset: 0;
   pointer-events: none;
   background-image:
-    linear-gradient(to right, rgba(20,24,31,.028) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(20,24,31,.028) 1px, transparent 1px);
-  background-size: 32px 32px;
+    linear-gradient(to right, rgba(16,21,28,.022) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(16,21,28,.022) 1px, transparent 1px);
+  background-size: 30px 30px;
   z-index: 0;
 }
 
 .shell {
   position: relative;
   z-index: 1;
-  max-width: 1180px;
+  max-width: 1160px;
   margin: 0 auto;
-  padding: 28px 20px 64px;
+  padding: 32px 22px 72px;
 }
 
-/* -- header ---------------------------------------------------------------- */
+/* -- 页头 ------------------------------------------------------------------ */
 
 header.top {
   display: flex;
   align-items: baseline;
-  gap: 16px;
+  gap: 18px;
   flex-wrap: wrap;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--ink);
+  padding-bottom: 15px;
+  border-bottom: 1.5px solid var(--ink);
 }
 
 .wordmark {
   font-family: var(--mono);
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -.02em;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -.035em;
   margin: 0;
 }
-.wordmark span { color: var(--ink-3); font-weight: 400; }
+.wordmark span { color: var(--ink-3); font-weight: 400; letter-spacing: -.01em; }
 
 .tagline {
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1.65;
   margin: 0;
   flex: 1 1 320px;
   min-width: 0;
+  max-width: 46ch;
 }
 
-.badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.badges { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
 .badge {
   font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: .01em;
-  padding: 3px 7px;
+  font-size: 10.5px;
+  letter-spacing: .015em;
+  padding: 3px 8px;
   border: 1px solid var(--rule);
+  border-radius: 2px;
   background: var(--paper-2);
   color: var(--ink-2);
   white-space: nowrap;
@@ -129,25 +137,34 @@ header.top {
 .badge b { color: var(--ink); font-weight: 600; }
 .badge.live   { border-color: var(--tool);  color: var(--tool);  background: var(--tool-bg); }
 .badge.mockup { border-color: var(--guard); color: var(--guard); background: var(--guard-bg); }
+.badge.selfhost { border-color: var(--model); color: var(--model); background: var(--model-bg); }
 
-/* -- composer -------------------------------------------------------------- */
+/* -- 输入区 ---------------------------------------------------------------- */
 
 .composer {
-  margin: 22px 0 0;
+  margin: 24px 0 0;
   background: var(--card);
   border: 1px solid var(--rule);
+  border-radius: 3px;
+  box-shadow: var(--lift-1);
+  transition: box-shadow .18s var(--ease), border-color .18s var(--ease);
+}
+.composer:focus-within {
+  border-color: var(--ink-3);
+  box-shadow: var(--lift-2);
 }
 
 .composer textarea {
   display: block;
   width: 100%;
-  min-height: 82px;
+  min-height: 84px;
   resize: vertical;
   border: 0;
-  padding: 14px 16px;
-  font: 400 15px/1.5 var(--sans);
+  padding: 15px 17px;
+  font: 400 15px/1.6 var(--sans);
   color: var(--ink);
   background: transparent;
+  border-radius: 3px 3px 0 0;
 }
 .composer textarea:focus { outline: none; }
 .composer textarea::placeholder { color: var(--ink-3); }
@@ -155,11 +172,12 @@ header.top {
 .composer-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
-  padding: 9px 12px 9px 16px;
+  padding: 9px 11px 9px 17px;
   border-top: 1px solid var(--rule-soft);
   background: var(--paper-2);
+  border-radius: 0 0 3px 3px;
 }
 
 .field {
@@ -167,8 +185,9 @@ header.top {
   align-items: center;
   gap: 6px;
   font-family: var(--mono);
-  font-size: 11px;
-  color: var(--ink-2);
+  font-size: 10.5px;
+  color: var(--ink-3);
+  letter-spacing: .01em;
 }
 .field select, .field input[type=number] {
   font-family: var(--mono);
@@ -176,23 +195,32 @@ header.top {
   color: var(--ink);
   background: var(--card);
   border: 1px solid var(--rule);
+  border-radius: 2px;
   padding: 3px 5px;
+  transition: border-color .15s var(--ease);
 }
-.field input[type=number] { width: 58px; }
+.field select:hover, .field input[type=number]:hover { border-color: var(--ink-3); }
+.field input[type=number] { width: 56px; }
+.field input[type=checkbox] { accent-color: var(--model); margin: 0 2px 0 0; }
 
 .spacer { flex: 1 1 auto; }
 
 button {
   font-family: var(--mono);
   font-size: 12px;
-  padding: 6px 14px;
+  letter-spacing: .01em;
+  padding: 6px 15px;
   border: 1px solid var(--ink);
+  border-radius: 2px;
   background: var(--ink);
   color: var(--paper-2);
   cursor: pointer;
+  transition: background .15s var(--ease), border-color .15s var(--ease),
+              transform .08s var(--ease);
 }
 button:hover:not(:disabled) { background: var(--model); border-color: var(--model); }
-button:disabled { opacity: .4; cursor: not-allowed; }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: .35; cursor: not-allowed; }
 button.ghost {
   background: transparent;
   color: var(--ink-2);
@@ -204,106 +232,134 @@ button.ghost:hover:not(:disabled) {
   border-color: var(--ink-2);
 }
 
-:focus-visible { outline: 2px solid var(--model); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--model); outline-offset: 2px; border-radius: 2px; }
 
-/* -- examples -------------------------------------------------------------- */
+/* -- 示例 ------------------------------------------------------------------ */
 
 .examples {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  margin: 10px 0 0;
+  margin: 11px 0 0;
 }
 .examples button {
   border: 1px dashed var(--rule);
+  border-radius: 2px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 11px;
-  padding: 4px 9px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  padding: 4px 10px;
 }
 .examples button:hover:not(:disabled) {
   border-style: solid;
   border-color: var(--model);
   background: var(--model-bg);
   color: var(--model);
+  transform: none;
 }
 
-/* -- tool palette ---------------------------------------------------------- */
+/* -- 工具面板 -------------------------------------------------------------- */
 
 details.tools {
-  margin-top: 14px;
+  margin-top: 15px;
   border: 1px solid var(--rule);
+  border-radius: 3px;
   background: var(--card);
+  box-shadow: var(--lift-1);
+  overflow: hidden;
 }
 details.tools > summary {
   cursor: pointer;
-  padding: 8px 14px;
+  padding: 9px 15px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ink-2);
   list-style: none;
+  user-select: none;
+  transition: background .15s var(--ease);
 }
+details.tools > summary:hover { background: var(--paper-2); }
 details.tools > summary::-webkit-details-marker { display: none; }
-details.tools > summary::before { content: "▸ "; color: var(--ink-3); }
-details.tools[open] > summary::before { content: "▾ "; }
+details.tools > summary::before {
+  content: "▸";
+  display: inline-block;
+  width: 12px;
+  color: var(--ink-3);
+  transition: transform .18s var(--ease);
+}
+details.tools[open] > summary::before { transform: rotate(90deg); }
+details.tools > summary code { color: var(--ink-3); }
 
 .tool-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(258px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(262px, 1fr));
   gap: 1px;
   background: var(--rule-soft);
   border-top: 1px solid var(--rule-soft);
 }
 .tool-item {
   background: var(--card);
-  padding: 10px 13px;
+  padding: 11px 14px;
   display: flex;
   gap: 9px;
   align-items: flex-start;
+  transition: background .15s var(--ease);
 }
+.tool-item:hover { background: var(--paper-2); }
+.tool-item input[type=checkbox] { accent-color: var(--model); margin-top: 2px; }
 .tool-item label {
   font-family: var(--mono);
   font-size: 12px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 .tool-item p {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink-3);
 }
 .danger-flag {
   font-family: var(--mono);
-  font-size: 10px;
-  padding: 0 4px;
-  margin-left: 5px;
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  letter-spacing: .02em;
 }
 .danger-flag.write { color: var(--error); border: 1px solid var(--error); background: var(--error-bg); }
 .danger-flag.read  { color: var(--guard); border: 1px solid var(--guard); background: var(--guard-bg); }
 
-/* -- the ribbon: signature element ---------------------------------------- */
+/* -- 步骤条：签名元素 ------------------------------------------------------ */
 
 .ribbon-wrap {
-  margin-top: 26px;
+  margin-top: 28px;
   opacity: 0;
-  transition: opacity .25s;
+  transform: translateY(4px);
+  transition: opacity .3s var(--ease), transform .3s var(--ease);
+  pointer-events: none;
 }
-.ribbon-wrap.on { opacity: 1; }
+.ribbon-wrap.on { opacity: 1; transform: none; pointer-events: auto; }
 
 .ribbon-head {
   display: flex;
   align-items: baseline;
   gap: 12px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ink-3);
   margin-bottom: 7px;
+  letter-spacing: .02em;
 }
-.ribbon-head .key { display: flex; gap: 11px; margin-left: auto; }
+.ribbon-head .key { display: flex; gap: 12px; margin-left: auto; }
 .ribbon-head .key i {
   display: inline-block;
   width: 8px; height: 8px;
-  margin-right: 4px;
+  border-radius: 1px;
+  margin-right: 5px;
   vertical-align: baseline;
 }
 .k-model { background: var(--model); }
@@ -314,10 +370,17 @@ details.tools[open] > summary::before { content: "▾ "; }
   display: flex;
   align-items: stretch;
   gap: 2px;
-  height: 46px;
-  padding: 7px 8px;
+  height: 52px;
+  padding: 9px 10px;
   background: var(--card);
   border: 1px solid var(--rule);
+  border-radius: 3px;
+  box-shadow: var(--lift-1);
+  /* 底部一条基线，把它读成一张图表而不是一排色块。 */
+  background-image: linear-gradient(to top, var(--rule-soft) 1px, transparent 1px);
+  background-position: 0 calc(100% - 9px);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
 }
 
 .seg {
@@ -327,64 +390,85 @@ details.tools[open] > summary::before { content: "▾ "; }
   flex-direction: column;
   justify-content: flex-end;
   background: var(--rule);
-  transition: flex-grow .3s ease;
+  border-radius: 1px 1px 0 0;
+  transition: flex-grow .35s var(--ease), filter .15s var(--ease);
+  cursor: default;
 }
+.seg:hover { filter: brightness(.93); }
 .seg .bar-model { background: var(--model); }
 .seg .bar-tool  { background: var(--tool);  }
-.seg .bar-model, .seg .bar-tool { width: 100%; }
+.seg .bar-model, .seg .bar-tool {
+  width: 100%;
+  transition: height .35s var(--ease);
+}
+.seg .bar-model { border-radius: 1px 1px 0 0; }
 
 .seg .n {
   position: absolute;
-  top: -1px; left: 3px;
+  top: -2px; left: 3px;
   font-family: var(--mono);
   font-size: 9px;
   color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 .seg .ticks {
   position: absolute;
-  top: -6px; left: 0; right: 0;
-  height: 4px;
+  top: -7px; left: 0; right: 0;
+  height: 5px;
   display: flex;
   gap: 2px;
+  justify-content: flex-end;
+  padding-right: 2px;
 }
-.seg .ticks i { width: 4px; height: 4px; background: var(--guard); }
+.seg .ticks i { width: 4px; height: 4px; border-radius: 50%; background: var(--guard); }
 .seg .ticks i.err { background: var(--error); }
-.seg.active { outline: 1px solid var(--ink); outline-offset: 1px; }
+.seg.active { outline: 1.5px solid var(--ink); outline-offset: 1px; }
 
-/* -- transcript ------------------------------------------------------------ */
+/* -- 事件流 ---------------------------------------------------------------- */
 
-.stream { margin-top: 26px; display: flex; flex-direction: column; gap: 1px; }
+.stream { margin-top: 28px; display: flex; flex-direction: column; gap: 2px; }
 
 .row {
   background: var(--card);
   border: 1px solid var(--rule-soft);
   border-left: 3px solid var(--rule);
-  padding: 11px 15px;
-  animation: rise .18s ease-out;
+  border-radius: 0 3px 3px 0;
+  padding: 12px 16px;
+  animation: rise .2s var(--ease);
 }
-@keyframes rise { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .row { animation: none; }
-  .seg { transition: none; }
+  .seg, .seg .bar-model, .seg .bar-tool, .ribbon-wrap { transition: none; }
 }
 
 .row-head {
   display: flex;
   align-items: baseline;
   gap: 9px;
+  flex-wrap: wrap;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ink-3);
 }
-.row-head .who { font-weight: 600; letter-spacing: .02em; }
-.row-head .t { margin-left: auto; font-variant-numeric: tabular-nums; }
+.row-head .who { font-weight: 650; letter-spacing: .02em; }
+.row-head .meta { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+.row-head .t { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .7; }
 
-.row.step   { border-left-color: var(--ink);   background: var(--paper-2); padding: 7px 15px; }
+.row.step   { border-left-color: var(--ink);   background: var(--paper-2); padding: 8px 16px; }
 .row.assist { border-left-color: var(--model); }
 .row.tool   { border-left-color: var(--tool);  }
 .row.guard  { border-left-color: var(--guard); background: var(--guard-bg); }
 .row.err    { border-left-color: var(--error); background: var(--error-bg); }
-.row.final  { border-left-color: var(--ink); border-color: var(--ink); }
+.row.final  {
+  border-left-color: var(--ink);
+  border-color: var(--ink);
+  box-shadow: var(--lift-2);
+  margin-top: 4px;
+}
 
 .row.step .row-head .who { color: var(--ink); }
 .row.assist .who { color: var(--model); }
@@ -392,11 +476,11 @@ details.tools[open] > summary::before { content: "▾ "; }
 .row.guard  .who { color: var(--guard);  }
 .row.err    .who { color: var(--error);  }
 
-.body { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.body { margin-top: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .body:empty { display: none; }
 
 .row.assist .body { color: var(--ink); }
-.row.final .body { font-size: 15px; }
+.row.final .body { font-size: 15px; line-height: 1.65; }
 
 .caret {
   display: inline-block;
@@ -410,69 +494,78 @@ details.tools[open] > summary::before { content: "▾ "; }
 
 pre.io {
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.5;
-  margin: 6px 0 0;
-  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  margin: 7px 0 0;
+  padding: 9px 11px;
   background: var(--paper-2);
   border: 1px solid var(--rule-soft);
+  border-radius: 2px;
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 260px;
+  max-height: 280px;
 }
-pre.io.args { border-left: 2px solid var(--rule); }
+pre.io.args { border-left: 2px solid var(--rule); color: var(--ink-2); }
 pre.io.bad  { background: var(--error-bg); border-color: var(--error); color: #7f1d1d; }
 
 .pill {
   font-family: var(--mono);
-  font-size: 10px;
-  padding: 1px 5px;
+  font-size: 9.5px;
+  padding: 1px 6px;
   border: 1px solid currentColor;
+  border-radius: 2px;
+  letter-spacing: .02em;
 }
 .pill.ok  { color: var(--tool);  }
 .pill.bad { color: var(--error); }
 
-/* -- approval prompt ------------------------------------------------------- */
+/* -- 审批提示 -------------------------------------------------------------- */
 
 .approve {
-  margin-top: 9px;
-  padding: 10px 12px;
-  border: 1px solid var(--error);
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--error);
+  border-radius: 3px;
   background: var(--error-bg);
+  box-shadow: var(--lift-1);
 }
-.approve p { margin: 0 0 8px; font-size: 12.5px; color: #7f1d1d; }
-.approve .acts { display: flex; gap: 7px; }
-.approve button { font-size: 11px; padding: 5px 11px; }
+.approve p { margin: 0 0 10px; font-size: 12.5px; line-height: 1.6; color: #7f1d1d; }
+.approve .acts { display: flex; gap: 8px; }
+.approve button { font-size: 11.5px; padding: 6px 13px; }
 .approve button.allow { background: var(--error); border-color: var(--error); }
+.approve button.allow:hover:not(:disabled) { background: #8f1c14; border-color: #8f1c14; }
 .approve button.deny  { background: transparent; color: var(--ink-2); border-color: var(--rule); }
-.approve.settled { opacity: .55; }
+.approve.settled { opacity: .5; }
 .approve.settled .acts { display: none; }
 
-/* -- footer readout -------------------------------------------------------- */
+/* -- 底部读数 -------------------------------------------------------------- */
 
 .readout {
   position: sticky;
   bottom: 0;
-  margin-top: 22px;
+  margin-top: 24px;
   display: flex;
   gap: 0;
   flex-wrap: wrap;
   background: var(--ink);
   color: var(--paper-2);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10.5px;
+  border-radius: 3px;
+  box-shadow: 0 -2px 12px -4px rgba(16,21,28,.28);
+  overflow: hidden;
 }
 .readout .cell {
-  padding: 8px 13px;
-  border-right: 1px solid rgba(255,255,255,.12);
+  padding: 9px 14px;
+  border-right: 1px solid rgba(255,255,255,.10);
   display: flex;
-  gap: 6px;
+  gap: 7px;
   align-items: baseline;
 }
-.readout .cell k { color: rgba(255,255,255,.5); }
-.readout .cell v { font-variant-numeric: tabular-nums; }
-.readout .cell.stop v { font-weight: 600; }
+.readout .cell k { color: rgba(255,255,255,.45); letter-spacing: .03em; }
+.readout .cell v { font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.readout .cell.stop v { font-weight: 650; }
 .readout .cell.stop.final_answer  v { color: #6ee7b7; }
 .readout .cell.stop.error         v { color: #fca5a5; }
 .readout .cell.stop.loop_detected v,
@@ -480,31 +573,57 @@ pre.io.bad  { background: var(--error-bg); border-color: var(--error); color: #7
 .readout .cell.stop.timeout       v,
 .readout .cell.stop.token_budget  v { color: #fcd34d; }
 .readout .spacer { border-right: 0; }
-.readout .cell.trace a { color: #a5b4fc; }
+
+/* -- 空状态 ---------------------------------------------------------------- */
 
 .empty {
-  margin-top: 26px;
-  padding: 34px 20px;
+  margin-top: 28px;
+  padding: 38px 24px;
   border: 1px dashed var(--rule);
+  border-radius: 3px;
   text-align: center;
   color: var(--ink-3);
   font-size: 13px;
+  line-height: 1.75;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      transparent, transparent 9px,
+      rgba(16,21,28,.014) 9px, rgba(16,21,28,.014) 18px
+    );
 }
-.empty code { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+.empty code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-2);
+  background: var(--paper-2);
+  border: 1px solid var(--rule-soft);
+  border-radius: 2px;
+  padding: 1px 5px;
+}
 
 footer.fine {
-  margin-top: 28px;
-  padding-top: 12px;
+  margin-top: 30px;
+  padding-top: 13px;
   border-top: 1px solid var(--rule);
   font-size: 11.5px;
+  line-height: 1.7;
   color: var(--ink-3);
 }
-footer.fine a { color: var(--ink-2); }
+footer.fine a { color: var(--ink-2); text-decoration-color: var(--rule); }
+footer.fine a:hover { color: var(--model); }
+footer.fine code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
 
-@media (max-width: 620px) {
-  .shell { padding: 18px 13px 48px; }
-  .ribbon { height: 38px; }
-  .readout { font-size: 10px; }
+@media (max-width: 640px) {
+  .shell { padding: 20px 14px 56px; }
+  .ribbon { height: 42px; }
+  .readout { font-size: 9.5px; }
+  .readout .cell { padding: 8px 10px; }
+  .tagline { max-width: none; }
 }
 </style>
 </head>
@@ -581,7 +700,7 @@ footer.fine a { color: var(--ink-2); }
     <span class="cell"><k>步数</k><v id="r-steps">0</v></span>
     <span class="cell"><k>工具</k><v id="r-tools">0</v></span>
     <span class="cell"><k>token</k><v id="r-tokens">0</v></span>
-    <span class="cell"><k>成本</k><v id="r-cost">$0</v></span>
+    <span class="cell"><k id="k-cost">成本</k><v id="r-cost">$0</v></span>
     <span class="cell"><k>耗时</k><v id="r-wall">0ms</v></span>
     <span class="cell spacer" style="flex:1 1 auto"></span>
     <span class="cell"><k>运行</k><v id="r-id">—</v></span>
@@ -667,7 +786,15 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
 
 const ms = (n) => n == null ? "—" : n < 1000 ? `${Math.round(n)}ms` : `${(n / 1000).toFixed(2)}s`;
 
-const money = (n) => !n ? "$0" : n < 0.01 ? `$${n.toFixed(5)}` : `$${n.toFixed(4)}`;
+// 自部署时按 token 计价没有意义——卡钱早就付过了。显示 `$0.0000` 会让人以为
+// 统计坏了，所以直接说「自部署」。这个标志由 /api/providers 给出。
+let SELF_HOSTED = false;
+
+const money = (n) => {
+  if (SELF_HOSTED) return "自部署";
+  if (!n) return "$0";
+  return n < 0.01 ? `$${n.toFixed(5)}` : `$${n.toFixed(4)}`;
+};
 
 const num = (n) => (n ?? 0).toLocaleString("zh-CN");
 
@@ -694,13 +821,21 @@ async function loadProviders() {
   }
 
   const a = body.active || {};
-  els.badges.innerHTML = `
-    <span class="badge ${a.is_mock ? "mockup" : "live"}">
-      ${a.is_mock ? "离线 mock" : "真实模型"}
-    </span>
-    <span class="badge"><b>${esc(a.model || "?")}</b></span>
-    <span class="badge">上下文 <b>${num(a.context_window)}</b></span>
-    ${a.priced ? "" : `<span class="badge">无计价</span>`}`;
+  SELF_HOSTED = !!a.self_hosted;
+
+  const kind = a.is_mock
+    ? `<span class="badge mockup">离线 mock</span>`
+    : a.self_hosted
+      ? `<span class="badge selfhost">自部署</span>`
+      : `<span class="badge live">云端模型</span>`;
+
+  els.badges.innerHTML = kind +
+    `<span class="badge"><b>${esc(a.model || "?")}</b></span>` +
+    `<span class="badge">上下文 <b>${num(a.context_window)}</b></span>` +
+    // 提示词兜底值得单独标出来：它更费 token 也更容易解析失败，
+    // 排查问题时第一个该知道的就是当前走的是哪条路。
+    (a.prompted_tools ? `<span class="badge mockup">提示词工具调用</span>` : "") +
+    (a.priced || a.is_mock || a.self_hosted ? "" : `<span class="badge">无计价</span>`);
 
   els.provider.innerHTML =
     `<option value="">自动（${esc(a.provider || "mock")}）</option>` +
