@@ -1,5 +1,7 @@
 # agentloop
 
+**English** · [简体中文](README.zh-CN.md)
+
 A production-shaped agent runtime, written by hand. No LangChain, no LlamaIndex,
 no hidden control flow — every decision the loop makes is a line of code you can
 read in one sitting.
@@ -116,7 +118,7 @@ Two flags, not one:
 Collapsing these is tempting and wrong. If every web search needs a click, the
 human starts clicking through on reflex, and the one prompt that mattered gets
 waved through with the rest. **An approval prompt is only worth anything if it
-is rare.** In the retail pack, exactly one tool out of nine is gated.
+is rare.** In the support-agent tool set, exactly one tool out of nine is gated.
 
 ### 6. The model's arithmetic is a claim, not an instruction
 
@@ -176,7 +178,7 @@ the suite is to pair every negative check with something the agent must actually
 do; the CI gate (`--min-pass`) uses the effective rate precisely so a broken
 agent cannot pass on the strength of its inaction.
 
-The offline mock scores **71%** on the full suite, which is the point: a fixture
+The offline mock scores **79%** on the full suite, which is the point: a fixture
 that scored 100% would prove the suite measures nothing.
 
 ---
@@ -369,6 +371,16 @@ Worth stating plainly rather than discovering in an interview:
   against an actual service.
 - **No token-level cost accounting for cached prompts.** Prompt caching would
   change the cost numbers materially on long conversations.
+
+## Further reading
+
+- [Technology choices](docs/技术选型.md) *(Chinese)* — LangChain, LangGraph,
+  LlamaIndex, AutoGen, vendor SDKs and hand-rolling, with the trade-offs of each
+  and **when I would switch to a framework**. Hand-rolling is not a universal
+  answer; that document sets out the reasoning.
+- [Diagrams](docs/脑图.md) *(Chinese)* — six mermaid diagrams: overview, run
+  data flow, event flow, the refund calculation chain, eval design, module
+  dependencies.
 
 ## License
 
