@@ -210,6 +210,7 @@ def create_app(
     *,
     sandbox: SandboxConfig | None = None,
     approval_timeout: float = 120.0,
+    with_retail: bool | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="agentloop",
@@ -220,9 +221,28 @@ def create_app(
     cfg = sandbox or build_sandbox()
     registry = build_default_registry(cfg)
     broker = ApprovalBroker(timeout=approval_timeout)
+
+    # The after-sales pack is mounted alongside the generic tools, because the
+    # scenario is what the console is actually for — without it the example
+    # prompts reference orders the server has never heard of.
+    #
+    # One store for the whole process, not one per run: a refund issued in one
+    # conversation has to still be there in the next, or the double-refund guard
+    # has nothing to guard. That also means the demo is stateful and drifts as
+    # people play with it; restarting the server resets it.
+    retail_store = None
+    if with_retail is None:
+        with_retail = os.getenv("AGENTLOOP_RETAIL", "1") != "0"
+    if with_retail:
+        from .domains.retail import RetailStore, build_retail_registry
+
+        retail_store = RetailStore()
+        registry, retail_store = build_retail_registry(retail_store, registry=registry)
+
     app.state.sandbox = cfg
     app.state.registry = registry
     app.state.broker = broker
+    app.state.retail = retail_store
 
     # -- introspection ------------------------------------------------------- #
 

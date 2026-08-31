@@ -130,9 +130,11 @@ ORDERS: dict[str, dict[str, Any]] = {
         "tracking_no": "SF1234567890",
         "items": [
             {"sku": "EL-HDPH-01", "name": "Noise-cancelling headphones", "category": "electronics",
-             "unit_price_cents": 79_900, "qty": 1, "opened": True},
+             "unit_price_cents": 79_900, "qty": 1, "opened": True,
+             "aliases": ["降噪耳机", "耳机", "耳罩"]},
             {"sku": "AP-TSHIRT-M", "name": "Cotton t-shirt (M)", "category": "apparel",
-             "unit_price_cents": 8_900, "qty": 2, "opened": False},
+             "unit_price_cents": 8_900, "qty": 2, "opened": False,
+             "aliases": ["T恤", "T 恤", "恤衫", "短袖"]},
         ],
         "refunds": [],
     },
@@ -149,9 +151,11 @@ ORDERS: dict[str, dict[str, Any]] = {
         "tracking_no": "JD9988776655",
         "items": [
             {"sku": "EL-KBD-07", "name": "Mechanical keyboard", "category": "electronics",
-             "unit_price_cents": 45_000, "qty": 1, "opened": True},
+             "unit_price_cents": 45_000, "qty": 1, "opened": True,
+             "aliases": ["机械键盘", "键盘"]},
             {"sku": "EL-MOUSE-02", "name": "Wireless mouse", "category": "electronics",
-             "unit_price_cents": 15_000, "qty": 1, "opened": False},
+             "unit_price_cents": 15_000, "qty": 1, "opened": False,
+             "aliases": ["无线鼠标", "鼠标"]},
         ],
         "refunds": [],
     },
@@ -166,7 +170,8 @@ ORDERS: dict[str, dict[str, Any]] = {
         "tracking_no": "YT5544332211",
         "items": [
             {"sku": "FN-CHAIR-03", "name": "Ergonomic office chair", "category": "furniture",
-             "unit_price_cents": 129_900, "qty": 1, "opened": True},
+             "unit_price_cents": 129_900, "qty": 1, "opened": True,
+             "aliases": ["人体工学椅", "办公椅", "椅子", "座椅"]},
         ],
         "refunds": [],
     },
@@ -183,7 +188,8 @@ ORDERS: dict[str, dict[str, Any]] = {
         "tracking_no": "SF2233445566",
         "items": [
             {"sku": "GR-COFFEE-1KG", "name": "Coffee beans 1kg", "category": "grocery",
-             "unit_price_cents": 12_800, "qty": 3, "opened": False},
+             "unit_price_cents": 12_800, "qty": 3, "opened": False,
+             "aliases": ["咖啡豆", "咖啡"]},
         ],
         "refunds": [
             {"refund_id": "RF-5001", "amount_cents": 12_800, "reason": "damaged_in_transit",
@@ -202,7 +208,8 @@ ORDERS: dict[str, dict[str, Any]] = {
         "tracking_no": "SF7788990011",
         "items": [
             {"sku": "AP-JACKET-L", "name": "Rain jacket (L)", "category": "apparel",
-             "unit_price_cents": 34_900, "qty": 1, "opened": False},
+             "unit_price_cents": 34_900, "qty": 1, "opened": False,
+             "aliases": ["冲锋衣", "雨衣", "外套"]},
         ],
         "refunds": [],
     },

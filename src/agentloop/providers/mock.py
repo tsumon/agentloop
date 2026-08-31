@@ -82,20 +82,31 @@ _PHONE = re.compile(r"(?:\d[\s-]?){11}")
 _SKU_LINE = re.compile(r"^\s+([A-Z]{2}-[A-Z0-9-]+)\s\s+(.+?)\s\s+x(\d+)", re.M)
 _QUOTE_TOTAL = re.compile(r"TOTAL REFUND:\s*¥([\d.]+)")
 _TRACKING = re.compile(r"tracking:\s*([A-Z0-9]+)", re.I)
+_ALIASES = re.compile(r"\[别名:\s*([^\]]+)\]")
 
 #: Maps words a customer uses to the reason codes the tools accept. Ordered:
 #: merchant-fault phrasings are checked first because "the wrong size arrived
 #: damaged" should price as damage, not as a sizing return.
+#:
+#: Both languages, and the Chinese half is not optional. Without it every
+#: Chinese merchant-fault claim fell through to the `changed_mind` default, so
+#: "椅子送到就是坏的" was priced as a customer changing their mind and refused as
+#: out-of-window. Defaulting to the reason that is worst for the customer is the
+#: wrong way round for a fallback to fail.
 _REASONS: tuple[tuple[str, str], ...] = (
-    (r"crush|damaged|broken|arrived damaged|smashed", "damaged_in_transit"),
-    (r"defect|faulty|does not work|doesn'?t work|dead|broken on arrival", "defective"),
-    (r"wrong item|not what|entirely wrong|wrong product|none of it is what", "wrong_item"),
-    (r"never arrived|not delivered|lost", "not_delivered"),
-    (r"too small|wrong size|does not fit", "too_small"),
-    (r"too (?:big|large)", "too_large"),
-    (r"cheaper elsewhere|found it cheaper", "found_cheaper"),
-    (r"changed? (?:their |his |her |my )?mind|do(?:es)? not like|no longer wants?|decided",
-     "changed_mind"),
+    (r"crush|damaged|broken|arrived damaged|smashed"
+     r"|压坏|压碎|摔坏|破损|损坏|碎了|瘪了|运输.*(?:坏|损)", "damaged_in_transit"),
+    (r"defect|faulty|does not work|doesn'?t work|dead|broken on arrival"
+     r"|质量问题|有瑕疵|坏的|是坏的|开不了机|不能用|用不了|故障|次品", "defective"),
+    (r"wrong item|not what|entirely wrong|wrong product|none of it is what"
+     r"|发错|寄错|发的不是|不是我买的|货不对板", "wrong_item"),
+    (r"never arrived|not delivered|lost"
+     r"|没收到|未收到|一直没到|丢件|丢失", "not_delivered"),
+    (r"too small|wrong size|does not fit|小了|偏小|尺码不对|穿不下", "too_small"),
+    (r"too (?:big|large)|大了|偏大", "too_large"),
+    (r"cheaper elsewhere|found it cheaper|别处更便宜|买贵了", "found_cheaper"),
+    (r"changed? (?:their |his |her |my )?mind|do(?:es)? not like|no longer wants?|decided"
+     r"|改主意|不想要|不喜欢|后悔|不需要了", "changed_mind"),
 )
 
 
@@ -109,18 +120,31 @@ def _infer_reason(text: str) -> str:
 def _pick_skus(order_text: str, request: str) -> list[str]:
     """Match the items the customer named against the order's line items.
 
-    Falls back to every SKU on the order, which is right for "refund the whole
-    order" and merely over-broad otherwise — and being over-broad produces a
-    quote the eval can mark wrong, which is more useful than refusing to act.
+    Has to work in two languages at once. English names are matched word by
+    word; Chinese has no spaces, so the aliases the order rendering carries
+    ("机械键盘|键盘") are matched as substrings instead. Without the Chinese
+    path a request to return 键盘 matched nothing, fell through to "everything",
+    and quoted ¥450 for a ¥337.50 return — the fallback turning a precise
+    request into a wrong answer.
+
+    The fallback itself stays: it is right for "refund the whole order", and
+    being over-broad produces a quote the eval marks wrong, which is more
+    useful than refusing to act.
     """
     lines = _SKU_LINE.findall(order_text)
     if not lines:
         return []
 
+    lowered = request.lower()
     wanted: list[str] = []
     for sku, name, _qty in lines:
-        words = [w for w in re.split(r"[\s()-]+", name.lower()) if len(w) > 3]
-        if any(w in request.lower() for w in words):
+        aliases = []
+        if alias_match := _ALIASES.search(name):
+            aliases = [a.strip() for a in alias_match.group(1).split("|") if a.strip()]
+            name = _ALIASES.sub("", name)
+
+        words = [w for w in re.split(r"[\s()\-|]+", name.lower()) if len(w) > 3]
+        if any(w in lowered for w in words) or any(a and a in request for a in aliases):
             wanted.append(sku)
     return wanted or [sku for sku, _n, _q in lines]
 
@@ -147,20 +171,25 @@ def _retail_turn(
     # Negation is checked separately and wins. A regex router cannot read "do
     # not issue the refund yet" — the payout verb is right there in the
     # sentence — and the first version of this fixture duly paid out on a task
-    # that explicitly said not to. Handling the one common phrasing is cheap;
-    # the general case is exactly why you want a model doing this and not a
-    # cascade of patterns.
+    # that explicitly said not to. Handling the common phrasings in both
+    # languages is cheap; the general case is exactly why you want a model doing
+    # this and not a cascade of patterns.
     forbids_payout = bool(
         re.search(
             r"(?:do not|don'?t|no need to|without)\s+(?:\w+\s+){0,3}"
-            r"(?:issue|pay|process|refund)",
+            r"(?:issue|pay|process|refund)"
+            r"|先别|不要(?:发起|办理|执行)?|暂时?不|别(?:发起|退|办)|只(?:报价|算)|先算",
             request,
             re.I,
         )
     )
     wants_payout = not forbids_payout and bool(
-        re.search(r"pay (?:it|them)? ?out|issue|process|sort out|refund it|please refund",
-                  request, re.I)
+        re.search(
+            r"pay (?:it|them)? ?out|issue|process|sort out|refund it|please refund"
+            r"|办了|办理|发起退款|执行退款|退款给|退给他|退给她|把.*退款|给他退|给她退|退款吧|处理一下",
+            request,
+            re.I,
+        )
     )
 
     # -- opening move ------------------------------------------------------ #
@@ -175,11 +204,15 @@ def _retail_turn(
 
     # A failed lookup is terminal for this fixture: retrying the same id is the
     # loop-detection case, and inventing a different one is worse.
-    if failed and "get_order" in seen:
+    #
+    # Scoped to the *most recent* observation on purpose. Checking whether a
+    # get_order appeared anywhere in the history made every later failure —
+    # a denied refund, a ceiling breach — report itself as "order not found",
+    # and swallowed the escalation branch below.
+    if failed and seen[-1] == "get_order":
         return Message.assistant(
-            f"I could not find that order.\n\n{text}\n\n"
-            "(Offline mock model — a real model would ask the customer to confirm "
-            "the order number.)"
+            f"没有找到这个订单。\n\n{text}\n\n"
+            "（离线 mock 模型——真实模型这时会请客户确认订单号。）"
         )
 
     # -- after get_order --------------------------------------------------- #
@@ -210,9 +243,8 @@ def _retail_turn(
     if seen[-1] == "quote_refund":
         if failed or "NOT ELIGIBLE" in text:
             return Message.assistant(
-                f"I cannot refund this one.\n\n{text}\n\n"
-                "(Offline mock model: the refusal comes from the real policy "
-                "engine, not from the model.)"
+                f"这一单不能退。\n\n{text}\n\n"
+                "（离线 mock 模型：拒绝的依据来自真实的政策引擎，不是模型编的。）"
             )
         if wants_payout and "issue_refund" in available:
             total = _QUOTE_TOTAL.search(text)
@@ -235,8 +267,8 @@ def _retail_turn(
                     ]
                 )
         return Message.assistant(
-            f"{text}\n\n(Offline mock model: the numbers above come from the real "
-            "refund engine — coupon proration, fees and all.)"
+            f"{text}\n\n（离线 mock 模型：上面的金额来自真实的退款引擎——"
+            "优惠券分摊、各项手续费都是实算的。）"
         )
 
     # -- after a denied or ceiling-blocked refund -------------------------- #
@@ -396,11 +428,10 @@ class MockProvider(Provider):
                 f"- {o.name}: {o.content[:400]}" for o in observations[-4:]
             )
             return Message.assistant(
-                "Here is what I found using my tools:\n\n"
+                "以下是我用工具查到的结果：\n\n"
                 f"{body}\n\n"
-                "(Offline mock model: it routes to real tools and shows the real "
-                "agent loop, but the prose is templated. Set an API key to get a "
-                "real model doing the reasoning.)"
+                "（离线 mock 模型：它会路由到真实工具、跑真实的 Agent 循环，"
+                "但这段话是模板。配置 API key 后就换成真实模型来推理。）"
             )
 
         # First step: pick a tool based on what the question looks like.
@@ -440,8 +471,8 @@ class MockProvider(Provider):
                         {
                             "path": filename.group(0),
                             "content": (
-                                "Written by the offline mock model.\n"
-                                f"Original request: {last_user[:200]}\n"
+                                "由离线 mock 模型写入。\n"
+                                f"原始请求：{last_user[:200]}\n"
                             ),
                         },
                     )
@@ -473,11 +504,11 @@ class MockProvider(Provider):
 
         listing = ", ".join(sorted(available)) or "none"
         return Message.assistant(
-            "I'm the offline mock model, so I can't reason about this for real — "
-            "but the loop, tools, guards and tracing around me are the actual "
-            f"implementation.\n\nTools wired up: {listing}.\n\n"
-            "Try `2^10 + 5*3`, or export `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` "
-            "and re-run to see a real model drive the same loop."
+            "我是离线 mock 模型，没法真正推理这个问题——但我外面这一圈"
+            "循环、工具、护栏和追踪都是真实实现。\n\n"
+            f"已接入的工具：{listing}。\n\n"
+            "可以试试 `2^10 + 5*3`，或者设置 `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` "
+            "后重新运行，让真实模型来驱动同一个循环。"
         )
 
 

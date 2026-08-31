@@ -93,8 +93,15 @@ def _render_order(order: dict[str, Any]) -> str:
         "  items:",
     ]
     for i in order["items"]:
+        # Aliases are rendered so the model can map a customer's own words —
+        # "键盘", "the keyboard" — onto a SKU without a second lookup. They are
+        # part of the observation for the same reason the prices are: the model
+        # should not have to already know them.
+        alias = "|".join(i.get("aliases") or [])
         lines.append(
-            f"    {i['sku']}  {i['name']}  x{i['qty']}  "
+            f"    {i['sku']}  {i['name']}"
+            + (f" [别名: {alias}]" if alias else "")
+            + f"  x{i['qty']}  "
             f"{format_cny(i['unit_price_cents'])} each  "
             f"[{i['category']}{', opened' if i.get('opened') else ''}]"
         )

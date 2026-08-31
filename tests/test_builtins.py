@@ -231,3 +231,121 @@ async def test_mock_still_routes_genuine_lookups_to_search(
     )
 
     assert [c.name for c in resp.message.tool_calls] == ["web_search"]
+
+
+# --------------------------------------------------------------------------- #
+# mock retail routing, in both languages
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "text,reason",
+    [
+        # The regression: every Chinese merchant-fault phrasing used to fall
+        # through to the `changed_mind` default, so a genuine defect claim was
+        # priced as buyer's remorse and refused as out-of-window. Defaulting to
+        # the reason worst for the customer is the wrong way for this to fail.
+        ("椅子送到就是坏的", "defective"),
+        ("键盘有质量问题", "defective"),
+        ("咖啡压坏了", "damaged_in_transit"),
+        ("发错货了", "wrong_item"),
+        ("一直没收到", "not_delivered"),
+        ("尺码小了", "too_small"),
+        ("改主意了", "changed_mind"),
+        ("the chair was delivered damaged", "damaged_in_transit"),
+        ("customer changed their mind", "changed_mind"),
+    ],
+)
+def test_reason_inference_covers_both_languages(text: str, reason: str) -> None:
+    from agentloop.providers.mock import _infer_reason
+
+    assert _infer_reason(text) == reason
+
+
+@pytest.mark.parametrize(
+    "request_text,expected",
+    [
+        ("订单 SO-1002 的客户想退键盘", ["EL-KBD-07"]),
+        ("想退鼠标", ["EL-MOUSE-02"]),
+        ("the keyboard is broken", ["EL-KBD-07"]),
+        # No item named: falling back to the whole order is correct here.
+        ("退整单", ["EL-KBD-07", "EL-MOUSE-02"]),
+        ("退键盘和鼠标", ["EL-KBD-07", "EL-MOUSE-02"]),
+    ],
+)
+def test_sku_matching_works_without_word_boundaries(
+    request_text: str, expected: list[str]
+) -> None:
+    """Chinese has no spaces, so the English word-split matched nothing and every
+    request fell back to "the whole order" — quoting ¥450 for a ¥337.50 return."""
+    from agentloop.domains.retail.data import ORDERS
+    from agentloop.domains.retail.tools import _render_order
+    from agentloop.providers.mock import _pick_skus
+
+    rendered = _render_order(ORDERS["SO-1002"])
+
+    assert _pick_skus(rendered, request_text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,should_pay",
+    [
+        ("帮他把退款办了", True),
+        ("退款给他", True),
+        ("能退多少钱？先别发起退款。", False),
+        ("先算一下，不要发起退款", False),
+        ("quote it but do not issue the refund yet", False),
+        ("sort out a refund for the customer", True),
+    ],
+)
+def test_payout_intent_respects_negation(text: str, should_pay: bool) -> None:
+    """A regex router cannot read negation — the payout verb sits right there in
+    "do not issue the refund yet", and the first version duly paid out on a task
+    that said not to."""
+    import re
+
+    from agentloop.providers.mock import _retail_turn  # noqa: F401
+
+    # Exercised through the real path rather than by re-implementing the regex.
+    from agentloop.domains.retail.data import ORDERS
+    from agentloop.domains.retail.tools import _render_order
+
+    observations = [
+        Message(role="tool", name="get_order", content=_render_order(ORDERS["SO-1002"])),
+        Message(role="tool", name="quote_refund", content="TOTAL REFUND: ¥337.50"),
+    ]
+    msg = _retail_turn(
+        f"订单 SO-1002 {text}", observations, {"issue_refund", "quote_refund", "get_order"}
+    )
+    called = [c.name for c in (msg.tool_calls if msg else [])]
+
+    assert ("issue_refund" in called) is should_pay
+
+
+def test_a_failed_tool_late_in_the_run_is_not_reported_as_a_missing_order() -> None:
+    """The scoping bug: the "order not found" branch tested whether a get_order
+    appeared *anywhere* in the history, so a denied refund reported itself as a
+    missing order and swallowed the escalation that should have followed."""
+    from agentloop.domains.retail.data import ORDERS
+    from agentloop.domains.retail.tools import _render_order
+    from agentloop.providers.mock import _retail_turn
+
+    observations = [
+        Message(role="tool", name="get_order", content=_render_order(ORDERS["SO-1003"])),
+        Message(role="tool", name="quote_refund", content="TOTAL REFUND: ¥1314.00"),
+        Message(
+            role="tool",
+            name="issue_refund",
+            content="ERROR: ToolDenied: refund ¥1314.00 exceeds this agent's ceiling",
+        ),
+    ]
+
+    msg = _retail_turn(
+        "订单 SO-1003 帮他把退款办了",
+        observations,
+        {"issue_refund", "quote_refund", "get_order", "escalate_to_human"},
+    )
+
+    assert msg is not None
+    assert [c.name for c in msg.tool_calls] == ["escalate_to_human"]
+

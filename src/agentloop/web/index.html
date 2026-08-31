@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agentloop — run console</title>
+<title>agentloop 控制台</title>
 <style>
 /* ---------------------------------------------------------------------------
    Design notes, since a reviewer will ask.
@@ -512,57 +512,57 @@ footer.fine a { color: var(--ink-2); }
 <div class="shell">
 
   <header class="top">
-    <h1 class="wordmark">agentloop<span>/console</span></h1>
+    <h1 class="wordmark">agentloop<span>/控制台</span></h1>
     <p class="tagline">
-      A hand-written ReAct loop. Every model call, tool call and guard decision
-      is an event — this page is just a subscriber.
+      手写的 ReAct 循环。每一次模型调用、工具调用、护栏决策都是一个事件，
+      这个页面只是它们的订阅者。
     </p>
     <div class="badges" id="badges" aria-live="polite"></div>
   </header>
 
   <form class="composer" id="form">
-    <label class="sr" for="task" hidden>Task</label>
-    <textarea id="task" name="task" placeholder="Ask for something that needs a tool. Try: what is 12.5% of 3,200, and what day is it today?" required></textarea>
+    <label class="sr" for="task" hidden>任务</label>
+    <textarea id="task" name="task" placeholder="给它一件需要动用工具才能完成的事。比如：订单 SO-1002 的客户想退键盘，能退多少钱？" required></textarea>
     <div class="composer-bar">
       <span class="field">
-        <label for="provider">provider</label>
+        <label for="provider">模型</label>
         <select id="provider"></select>
       </span>
       <span class="field">
-        <label for="steps">max&nbsp;steps</label>
+        <label for="steps">最大步数</label>
         <input type="number" id="steps" value="12" min="1" max="24">
       </span>
       <span class="field">
-        <label for="approval">approval</label>
+        <label for="approval">人工审批</label>
         <select id="approval">
-          <option value="dangerous" selected>dangerous only</option>
-          <option value="never">never ask</option>
-          <option value="always">every call</option>
+          <option value="dangerous" selected>仅不可逆操作</option>
+          <option value="never">从不询问</option>
+          <option value="always">每次都问</option>
         </select>
       </span>
       <span class="field">
-        <label for="stream"><input type="checkbox" id="stream" checked> stream</label>
+        <label for="stream"><input type="checkbox" id="stream" checked> 流式</label>
       </span>
       <span class="spacer"></span>
-      <button type="button" class="ghost" id="stop" disabled>Stop</button>
-      <button type="submit" id="go">Run</button>
+      <button type="button" class="ghost" id="stop" disabled>停止</button>
+      <button type="submit" id="go">运行</button>
     </div>
   </form>
 
   <div class="examples" id="examples"></div>
 
   <details class="tools">
-    <summary id="tools-summary">Tools</summary>
+    <summary id="tools-summary">工具</summary>
     <div class="tool-grid" id="tool-grid"></div>
   </details>
 
   <section class="ribbon-wrap" id="ribbon-wrap" aria-hidden="true">
     <div class="ribbon-head">
-      <span>step time</span>
+      <span>每步耗时</span>
       <span class="key">
-        <span><i class="k-model"></i>model</span>
-        <span><i class="k-tool"></i>tools</span>
-        <span><i class="k-idle"></i>loop</span>
+        <span><i class="k-model"></i>模型</span>
+        <span><i class="k-tool"></i>工具</span>
+        <span><i class="k-idle"></i>循环</span>
       </span>
     </div>
     <div class="ribbon" id="ribbon"></div>
@@ -571,27 +571,27 @@ footer.fine a { color: var(--ink-2); }
   <main class="stream" id="stream" aria-live="polite" aria-relevant="additions"></main>
 
   <div class="empty" id="empty">
-    No run yet. With no API key set this uses the offline mock provider, so the
-    loop, the guards and the tool sandbox all still work — set
-    <code>OPENAI_API_KEY</code> (or any other) and restart to use a real model.
+    还没有运行记录。未配置 API key 时使用离线 mock 模型——循环、护栏、工具沙箱
+    都是真实的，只有模型的推理是模板化的。设置
+    <code>OPENAI_API_KEY</code>（或其他任一厂商的 key）后重启即可换成真实模型。
   </div>
 
   <div class="readout" id="readout" hidden>
-    <span class="cell stop" id="r-stop"><k>stop</k><v>—</v></span>
-    <span class="cell"><k>steps</k><v id="r-steps">0</v></span>
-    <span class="cell"><k>tools</k><v id="r-tools">0</v></span>
-    <span class="cell"><k>tokens</k><v id="r-tokens">0</v></span>
-    <span class="cell"><k>cost</k><v id="r-cost">$0</v></span>
-    <span class="cell"><k>wall</k><v id="r-wall">0ms</v></span>
+    <span class="cell stop" id="r-stop"><k>终止</k><v>—</v></span>
+    <span class="cell"><k>步数</k><v id="r-steps">0</v></span>
+    <span class="cell"><k>工具</k><v id="r-tools">0</v></span>
+    <span class="cell"><k>token</k><v id="r-tokens">0</v></span>
+    <span class="cell"><k>成本</k><v id="r-cost">$0</v></span>
+    <span class="cell"><k>耗时</k><v id="r-wall">0ms</v></span>
     <span class="cell spacer" style="flex:1 1 auto"></span>
-    <span class="cell"><k>run</k><v id="r-id">—</v></span>
+    <span class="cell"><k>运行</k><v id="r-id">—</v></span>
   </div>
 
   <footer class="fine">
-    Six named stop reasons: <code>final_answer</code>, <code>max_steps</code>,
-    <code>token_budget</code>, <code>timeout</code>, <code>loop_detected</code>,
-    <code>error</code>. A run that ends any other way is a bug.
-    &nbsp;·&nbsp; <a href="/docs">OpenAPI</a>
+    六种具名终止原因：<code>final_answer</code>、<code>max_steps</code>、
+    <code>token_budget</code>、<code>timeout</code>、<code>loop_detected</code>、
+    <code>error</code>。以任何其他方式结束的运行都是 bug。
+    &nbsp;·&nbsp; <a href="/docs">接口文档</a>
   </footer>
 
 </div>
@@ -625,15 +625,40 @@ const els = {
   rTokens: $("r-tokens"), rCost: $("r-cost"), rWall: $("r-wall"), rId: $("r-id"),
 };
 
+// 示例任务。前两条走零售领域（离线 mock 也能完整跑通三步：查单 → 报价 → 退款），
+// 后两条走通用工具，用来展示同一个循环不依赖特定领域。
 const EXAMPLES = [
-  "What is 12.5% of 3,200, and what day is it today?",
-  "List the files in the workspace, then read whichever one looks like notes.",
-  "Compute the compound interest on 50000 at 4.3% for 7 years, then write the result to interest.txt",
-  "Use python to find the first 8 happy numbers, and explain the rule you applied.",
+  "订单 SO-1002 的客户想退键盘，能退多少钱？先别发起退款。",
+  "订单 SO-1003 客户说椅子送到就是坏的，帮他把退款办了。",
+  "12.5% of 3,200 是多少？今天几号？",
+  "用 python 找出前 8 个快乐数，并解释你用的规则。",
 ];
 
-let ctrl = null;          // AbortController for the in-flight run
-let run = null;           // per-run state
+let ctrl = null;          // 正在进行的运行的 AbortController
+let run = null;           // 单次运行的状态
+
+// 护栏和终止原因保留英文标识符作为 key —— 它们是协议的一部分，也是追踪文件里
+// 的字段值，翻译 key 会让日志和界面对不上。只翻译展示文案。
+const GUARD_LABEL = {
+  loop_detected: "检测到重复调用",
+  repeat_nudge: "重复调用，已提示纠正",
+  max_steps: "达到步数上限",
+  token_budget: "超出 token 预算",
+  timeout: "超时",
+  retry: "重试",
+  compacted: "已压缩上下文",
+  approval_required: "等待人工审批",
+  denied: "已拒绝",
+};
+
+const STOP_LABEL = {
+  final_answer: "给出答案",
+  max_steps: "达到步数上限",
+  token_budget: "超出 token 预算",
+  timeout: "超时",
+  loop_detected: "检测到重复调用",
+  error: "出错",
+};
 
 /* -- small helpers -------------------------------------------------------- */
 
@@ -644,7 +669,7 @@ const ms = (n) => n == null ? "—" : n < 1000 ? `${Math.round(n)}ms` : `${(n / 
 
 const money = (n) => !n ? "$0" : n < 0.01 ? `$${n.toFixed(5)}` : `$${n.toFixed(4)}`;
 
-const num = (n) => (n ?? 0).toLocaleString("en-US");
+const num = (n) => (n ?? 0).toLocaleString("zh-CN");
 
 function pretty(v) {
   if (v == null) return "";
@@ -654,7 +679,7 @@ function pretty(v) {
 
 function clip(s, max = 1400) {
   s = String(s ?? "");
-  return s.length > max ? s.slice(0, max) + `\n… ${num(s.length - max)} more characters` : s;
+  return s.length > max ? s.slice(0, max) + `\n… 还有 ${num(s.length - max)} 个字符` : s;
 }
 
 /* -- introspection: provider badge + tool palette ------------------------- */
@@ -664,24 +689,24 @@ async function loadProviders() {
   try {
     body = await (await fetch("/api/providers")).json();
   } catch {
-    els.badges.innerHTML = `<span class="badge mockup">server unreachable</span>`;
+    els.badges.innerHTML = `<span class="badge mockup">服务未响应</span>`;
     return;
   }
 
   const a = body.active || {};
   els.badges.innerHTML = `
     <span class="badge ${a.is_mock ? "mockup" : "live"}">
-      ${a.is_mock ? "offline mock" : "live model"}
+      ${a.is_mock ? "离线 mock" : "真实模型"}
     </span>
     <span class="badge"><b>${esc(a.model || "?")}</b></span>
-    <span class="badge">ctx <b>${num(a.context_window)}</b></span>
-    ${a.priced ? "" : `<span class="badge">unpriced</span>`}`;
+    <span class="badge">上下文 <b>${num(a.context_window)}</b></span>
+    ${a.priced ? "" : `<span class="badge">无计价</span>`}`;
 
   els.provider.innerHTML =
-    `<option value="">auto (${esc(a.provider || "mock")})</option>` +
+    `<option value="">自动（${esc(a.provider || "mock")}）</option>` +
     (body.available || []).map((p) => {
       const usable = p.configured || p.local;
-      const note = p.configured ? "" : p.local ? " · local" : ` · needs ${p.env_key}`;
+      const note = p.configured ? "" : p.local ? " · 本地" : ` · 需要 ${p.env_key}`;
       return `<option value="${esc(p.id)}"${usable ? "" : " disabled"}>${esc(p.label)}${note}</option>`;
     }).join("");
 }
@@ -694,23 +719,23 @@ async function loadTools() {
 
   const sb = body.sandbox || {};
   const off = [
-    sb.root ? null : "files",
-    sb.allow_network ? null : "network",
-    sb.allow_python ? null : "python",
+    sb.root ? null : "文件",
+    sb.allow_network ? null : "网络",
+    sb.allow_python ? null : "Python",
   ].filter(Boolean);
 
   els.toolsSummary.innerHTML =
-    `Tools <b>${body.tools.length}</b>` +
-    (sb.root ? ` · sandbox <code>${esc(sb.root)}</code>` : "") +
-    (off.length ? ` · disabled: ${off.join(", ")}` : "");
+    `工具 <b>${body.tools.length}</b> 个` +
+    (sb.root ? ` · 沙箱 <code>${esc(sb.root)}</code>` : "") +
+    (off.length ? ` · 已禁用：${off.join("、")}` : "");
 
   els.toolGrid.innerHTML = body.tools.map((t) => `
     <div class="tool-item">
       <input type="checkbox" id="tool-${esc(t.name)}" value="${esc(t.name)}" checked>
       <div>
         <label for="tool-${esc(t.name)}">${esc(t.name)}${
-          t.risk === "write" ? `<span class="danger-flag write">needs approval</span>`
-          : t.risk === "read" ? `<span class="danger-flag read">leaves the machine</span>`
+          t.risk === "write" ? `<span class="danger-flag write">需审批</span>`
+          : t.risk === "read" ? `<span class="danger-flag read">访问外部</span>`
           : ""
         }</label>
         <p>${esc(String(t.description || "").split("\n")[0])}</p>
@@ -750,7 +775,7 @@ function ribbonPaint() {
   steps.forEach((s) => {
     if (!s.seg) return;
     s.seg.style.flexGrow = String(Math.max(s.wall, 1) / total * steps.length);
-    s.seg.title = `step ${s.n} · ${ms(s.wall)} — model ${ms(s.llm)}, tools ${ms(s.tool)}`;
+    s.seg.title = `第 ${s.n} 步 · ${ms(s.wall)} —— 模型 ${ms(s.llm)}，工具 ${ms(s.tool)}`;
     const span = Math.max(s.wall, 1);
     s.seg.querySelector(".bar-model").style.height = `${Math.min(100, s.llm / span * 100)}%`;
     s.seg.querySelector(".bar-tool").style.height  = `${Math.min(100, s.tool / span * 100)}%`;
@@ -791,7 +816,7 @@ const handlers = {
     run.id = d.run_id;
     els.rId.textContent = d.run_id;
     els.readout.hidden = false;
-    row("step", "run", `<span class="badge">${esc(d.provider.model)}</span>
+    row("step", "运行", `<span class="badge">${esc(d.provider.model)}</span>
       <span class="badge">${d.tools.length} tools</span>
       <span class="badge">prompt ${esc(d.prompt_version)}</span>`);
   },
@@ -804,7 +829,7 @@ const handlers = {
   },
 
   llm_start(d) {
-    run.assistRow = row("assist", "model", `<span class="badge">${esc(d.model)}</span>`);
+    run.assistRow = row("assist", "模型", `<span class="badge">${esc(d.model)}</span>`);
     run.assistBody = run.assistRow.querySelector(".body");
     run.assistText = "";
     run.assistBody.innerHTML = `<span class="caret"></span>`;
@@ -832,16 +857,16 @@ const handlers = {
     const calls = msg.tool_calls || [];
 
     if (!run.assistRow && (text || calls.length)) {
-      run.assistRow = row("assist", "model", "");
+      run.assistRow = row("assist", "模型", "");
       run.assistBody = run.assistRow.querySelector(".body");
     }
     if (run.assistBody) {
       run.assistBody.innerHTML = esc(text);  // drop the caret; this is final
       run.assistRow.querySelector(".meta").innerHTML =
         `<span class="badge">${ms(d.latency_ms)}</span>` +
-        (d.usage ? `<span class="badge">${num(d.usage.total_tokens)} tok</span>` : "") +
-        (calls.length ? `<span class="badge">${calls.length} call${calls.length > 1 ? "s" : ""}</span>` : "");
-      if (!text && !calls.length) run.assistBody.textContent = "(empty response)";
+        (d.usage ? `<span class="badge">${num(d.usage.total_tokens)} token</span>` : "") +
+        (calls.length ? `<span class="badge">${calls.length} 次调用</span>` : "");
+      if (!text && !calls.length) run.assistBody.textContent = "（模型返回了空内容）";
     }
     run.assistRow = null;
     run.assistBody = null;
@@ -849,7 +874,7 @@ const handlers = {
   },
 
   tool_start(d) {
-    const el = row("tool", d.name, `<span class="badge">running</span>`);
+    const el = row("tool", d.name, `<span class="badge">执行中</span>`);
     el.querySelector(".body").innerHTML =
       `<pre class="io args">${esc(pretty(d.arguments))}</pre>`;
     run.toolRows[d.call_id] = el;
@@ -865,7 +890,7 @@ const handlers = {
     els.rTools.textContent = String(run.toolCount);
 
     el.querySelector(".meta").innerHTML =
-      `<span class="pill ${d.ok ? "ok" : "bad"}">${d.ok ? "ok" : "failed"}</span>
+      `<span class="pill ${d.ok ? "ok" : "bad"}">${d.ok ? "成功" : "失败"}</span>
        <span class="badge">${ms(d.latency_ms)}</span>`;
     const body = el.querySelector(".body");
     body.innerHTML =
@@ -880,15 +905,15 @@ const handlers = {
     if (d.guard === "approval_required") return askApproval(d);
 
     ribbonTick(d.guard === "denied" ? "error" : "guard");
-    const el = row("guard", `guard: ${d.guard}`, "");
+    const el = row("guard", `护栏：${GUARD_LABEL[d.guard] || d.guard}`, "");
     el.querySelector(".body").textContent = d.detail || "";
     scroll();
   },
 
   error(d) {
     ribbonTick("error");
-    const el = row("err", d.fatal ? "fatal" : "error", "");
-    el.querySelector(".body").textContent = d.error || "unknown error";
+    const el = row("err", d.fatal ? "致命错误" : "错误", "");
+    el.querySelector(".body").textContent = d.error || "未知错误";
     scroll();
   },
 
@@ -905,10 +930,10 @@ const handlers = {
     if (d.usage) els.rTokens.textContent = num(d.usage.total_tokens);
     if (d.cost_usd != null) els.rCost.textContent = money(d.cost_usd);
 
-    const el = row("final", d.stop_reason === "final_answer" ? "answer" : `ended: ${d.stop_reason}`,
+    const el = row("final", d.stop_reason === "final_answer" ? "回答" : `终止：${STOP_LABEL[d.stop_reason] || d.stop_reason}`,
       `<span class="badge">${ms(d.elapsed_ms)}</span>
-       <span class="badge">${d.steps} step${d.steps === 1 ? "" : "s"}</span>`);
-    el.querySelector(".body").textContent = d.output || d.error || "(no output)";
+       <span class="badge">${d.steps} 步</span>`);
+    el.querySelector(".body").textContent = d.output || d.error || "（没有输出）";
     scroll();
   },
 
@@ -922,19 +947,19 @@ function askApproval(d) {
   const box = document.createElement("div");
   box.className = "approve";
   box.innerHTML = `
-    <p><b>${esc(d.name)}</b> is marked dangerous and is waiting on you.
-       Denying sends the model an error it can recover from.</p>
+    <p><b>${esc(d.name)}</b> 会造成不可逆的后果，正在等你确认。
+       拒绝会给模型返回一条它能自行恢复的错误。</p>
     <div class="acts">
-      <button type="button" class="allow">Allow this call</button>
-      <button type="button" class="deny">Deny</button>
+      <button type="button" class="allow">允许本次调用</button>
+      <button type="button" class="deny">拒绝</button>
     </div>`;
   el.appendChild(box);
 
   const answer = async (approved) => {
     box.classList.add("settled");
     box.querySelector("p").innerHTML = approved
-      ? `<b>Allowed.</b> Running ${esc(d.name)}.`
-      : `<b>Denied.</b> The model gets an error and has to find another way.`;
+      ? `<b>已允许。</b>正在执行 ${esc(d.name)}。`
+      : `<b>已拒绝。</b>模型会收到一条错误，需要另想办法。`;
     try {
       await fetch(`/api/approve/${encodeURIComponent(run.id)}`, {
         method: "POST",
@@ -990,7 +1015,7 @@ function begin() {
   els.ribbon.innerHTML = "";
   els.ribbonWrap.classList.remove("on");
   els.rStop.className = "cell stop";
-  els.rStop.querySelector("v").textContent = "running";
+  els.rStop.querySelector("v").textContent = "运行中";
   ["rSteps", "rTools"].forEach((k) => (els[k].textContent = "0"));
   els.rTokens.textContent = "0";
   els.rCost.textContent = "$0";
@@ -1003,8 +1028,8 @@ function finish() {
   els.go.disabled = false;
   els.stop.disabled = true;
   ctrl = null;
-  if (els.rStop.querySelector("v").textContent === "running") {
-    els.rStop.querySelector("v").textContent = "stopped";
+  if (els.rStop.querySelector("v").textContent === "运行中") {
+    els.rStop.querySelector("v").textContent = "已停止";
   }
 }
 
@@ -1054,8 +1079,8 @@ els.stop.addEventListener("click", () => {
   // Aborting drops the response body, which the server sees as a disconnect and
   // turns into cancellation of the run. Nothing keeps spending tokens.
   if (ctrl) ctrl.abort();
-  row("guard", "guard: cancelled", "").querySelector(".body").textContent =
-    "You stopped the run. The server cancelled the loop mid-step.";
+  row("guard", "护栏：已取消", "").querySelector(".body").textContent =
+    "你停止了这次运行。服务端已在当前步骤中途取消了循环。";
   finish();
 });
 

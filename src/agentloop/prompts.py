@@ -36,6 +36,10 @@ ran a tool that you did not.
 correcting your arguments.
 - When you have enough to answer, stop calling tools and answer.
 
+Answer in the same language the user wrote in. Match their language, not the \
+language of the tool output — tool results are often English regardless of who \
+is asking.
+
 Your final answer should state the result first, then briefly how you got it. \
 Cite the concrete numbers, filenames or URLs your tools returned. If you could \
 not fully solve the task, say what you established and what is still missing."""
@@ -47,6 +51,10 @@ not fully solve the task, say what you established and what is still missing."""
 #   most loop_detected exits.
 # - "never claim you ran a tool that you did not": observed in mock/offline runs
 #   where the model narrates a fabricated tool result.
+# - "answer in the same language the user wrote in": tool output here is English
+#   (order records, policy text, error messages) and models drift into the
+#   language of the most recent context rather than the user's. Saying it
+#   explicitly is cheaper and more reliable than post-processing.
 # - "state the result first": otherwise answers open with a restatement of the
 #   task, which the user already knows.
 
