@@ -1,23 +1,19 @@
-"""Tool registry: Python function -> JSON Schema -> validated call.
+"""工具注册表：Python 函数 -> JSON Schema -> 校验过的调用。
 
-Three things a tool layer has to get right, and how this one does it:
+工具层必须做对三件事，以及这里是怎么做的：
 
-1. **Schemas must not drift from code.** They are derived from the function
-   signature and type hints, so a renamed parameter cannot silently keep the old
-   schema. Hand-written schemas rot; generated ones cannot.
+1. **Schema 不能和代码漂移。** 它是从函数签名和类型标注推出来的，所以改了参数名
+   之后不可能还悄悄留着旧 schema。手写的 schema 会烂掉，生成的不会。
 
-2. **Validation failures are observations, not crashes.** Models produce wrong
-   arguments constantly. Raising `ToolValidationError` and feeding the message
-   back as a tool result lets the model self-correct on the next step, which it
-   usually does. A traceback ends the run for no good reason.
+2. **校验失败是观察，不是崩溃。** 模型给错参数是家常便饭。抛 `ToolValidationError`
+   然后把这条消息作为 tool result 喂回去，模型下一步通常就自己改对了。
+   直接抛 traceback 会毫无必要地终止整次运行。
 
-3. **Side effects are opt-in, and "side effect" is defined narrowly.** A tool
-   declares `dangerous=True` only when its effect is hard to undo — writing a
-   file, spending money, running arbitrary code. Read-only calls that leave the
-   process (HTTP GET, search) declare `reads_external=True` instead: recorded,
-   never gated. Collapsing both into one flag is tempting and wrong, because an
-   approval prompt that fires on every search trains the human to approve on
-   reflex, and the one prompt that mattered gets waved through with the rest.
+3. **副作用是显式声明的，而且「副作用」的定义收得很窄。** 只有效果难以撤销的
+   工具才声明 `dangerous=True`——写文件、花钱、执行任意代码。那些只是离开进程
+   但只读的调用（HTTP GET、搜索）声明 `reads_external=True`：记录，但不拦截。
+   把两者合成一个 flag 很诱人，但是错的：**每次搜索都弹确认，会训练出条件反射式
+   的同意，然后真正重要的那次确认就跟着一起被放过了。**
 """
 
 from __future__ import annotations
@@ -32,7 +28,7 @@ from ..errors import ToolError, ToolNotFound, ToolTimeout, ToolValidationError
 from ..types import ToolCall, ToolResult
 
 # --------------------------------------------------------------------------- #
-# type hint -> JSON Schema
+# 类型标注 -> JSON Schema
 # --------------------------------------------------------------------------- #
 
 _PRIMITIVES: dict[Any, str] = {
@@ -46,7 +42,7 @@ _PRIMITIVES: dict[Any, str] = {
 
 
 def _is_optional(annotation: Any) -> tuple[bool, Any]:
-    """Unwrap `Optional[T]` / `T | None` -> `(True, T)`."""
+    """拆掉 `Optional[T]` / `T | None`，返回 `(True, T)`。"""
     if get_origin(annotation) is Union:
         args = [a for a in get_args(annotation) if a is not type(None)]
         if len(args) < len(get_args(annotation)):
@@ -55,12 +51,11 @@ def _is_optional(annotation: Any) -> tuple[bool, Any]:
 
 
 def json_schema_for(annotation: Any) -> dict[str, Any]:
-    """Map a type hint to a JSON Schema fragment.
+    """把一个类型标注映射成 JSON Schema 片段。
 
-    Covers what models actually emit: primitives, enums via `Literal`, and
-    homogeneous containers. Anything exotic degrades to an unconstrained value
-    rather than raising — a slightly loose schema beats a tool that cannot be
-    registered.
+    覆盖模型实际会产出的东西：基本类型、用 `Literal` 表达的枚举、同构容器。
+    遇到冷僻类型就退化成不加约束，而不是抛异常——**一个稍微宽松的 schema
+    好过一个根本注册不上的工具。**
     """
     _, annotation = _is_optional(annotation)
 
@@ -91,7 +86,7 @@ def json_schema_for(annotation: Any) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# tool
+# Tool
 # --------------------------------------------------------------------------- #
 
 
@@ -102,21 +97,19 @@ class Tool:
     fn: Callable[..., Any]
     parameters: dict[str, Any]
 
-    #: Gates on approval. Reserved for effects that are hard or impossible to
-    #: undo: writing files, spending money, executing arbitrary code. Deliberately
-    #: *not* set for read-only calls — see `reads_external`.
+    #: 触发审批门控。只留给难以或不可能撤销的效果：写文件、花钱、执行任意代码。
+    #: 只读调用**故意**不设这个——见 `reads_external`。
     dangerous: bool = False
 
-    #: Touches the outside world but only reads from it. Recorded in the trace and
-    #: shown in the UI, never gated. Keeping this separate from `dangerous` is the
-    #: whole point: if every web search needs a click, the human starts clicking
-    #: through on reflex and waves the destructive call through with it. An
-    #: approval prompt is only worth anything if it is rare.
+    #: 会碰外部世界，但只是读。会记进追踪、会在界面上标出来，但从不拦截。
+    #: 把它和 `dangerous` 分开正是重点所在：如果每次网页搜索都要点一下，人就会
+    #: 条件反射地点同意，然后把真正有破坏性的那次也一起放过去。
+    #: **一个审批提示只有在它足够稀有的时候才有价值。**
     reads_external: bool = False
 
     timeout: float = 30.0
-    #: max characters returned to the model; long outputs waste context and
-    #: rarely help. Truncation is marked so the model knows it happened.
+    #: 返回给模型的最大字符数。过长的输出既浪费上下文又基本没用。
+    #: 截断的时候会打标记，让模型知道发生过截断。
     max_output: int = 4_000
     tags: list[str] = field(default_factory=list)
 
@@ -129,22 +122,20 @@ class Tool:
 
     @property
     def risk(self) -> str:
-        """One word for the UI and the trace: `write`, `read` or `pure`."""
+        """给界面和追踪用的一个词：`write`、`read` 或 `pure`。"""
         if self.dangerous:
             return "write"
         if self.reads_external:
             return "read"
         return "pure"
 
-    # -- validation ---------------------------------------------------------- #
+    # -- 校验 --------------------------------------------------------------- #
 
     def validate(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Check required keys and coerce obvious type mismatches.
+        """检查必填项，并对明显的类型不匹配做转换。
 
-        Coercion matters more than it looks: models routinely send `"5"` for an
-        integer field. Rejecting that is technically correct and practically
-        useless, so we coerce when the intent is unambiguous and only fail when
-        it is not.
+        **类型转换比看上去重要**：模型经常给整数字段传 `"5"`。拒绝它技术上正确，
+        实际上毫无用处。所以意图无歧义的时候就转，只在真的有歧义时才报错。
         """
         if "__raw__" in arguments:
             raise ToolValidationError(
@@ -163,7 +154,7 @@ class Tool:
 
         unknown = [k for k in arguments if k not in props]
         if unknown and not self.parameters.get("additionalProperties", False):
-            # Dropping is friendlier than failing, but say so in the trace.
+            # 丢掉比报错友好，但要在追踪里留下痕迹。
             arguments = {k: v for k, v in arguments.items() if k in props}
 
         clean: dict[str, Any] = {}
@@ -176,15 +167,15 @@ class Tool:
 
         return clean
 
-    # -- execution ----------------------------------------------------------- #
+    # -- 执行 --------------------------------------------------------------- #
 
     async def run(self, arguments: dict[str, Any]) -> str:
         args = self.validate(arguments)
         if inspect.iscoroutinefunction(self.fn):
             coro = self.fn(**args)
         else:
-            # Sync tools go to a thread so one blocking call cannot stall the
-            # event loop (and with it every other concurrent run).
+            # 同步工具卸载到线程里，这样一次阻塞调用不会卡住事件循环
+            # （连带卡住其他所有并发运行）。
             coro = asyncio.to_thread(self.fn, **args)
         try:
             result = await asyncio.wait_for(coro, timeout=self.timeout)
@@ -263,18 +254,17 @@ def _check_enums(args: dict[str, Any], props: dict[str, Any]) -> list[str]:
 
 
 # --------------------------------------------------------------------------- #
-# registry
+# 注册表
 # --------------------------------------------------------------------------- #
 
 
 class ToolRegistry:
-    """Holds tools and executes calls, turning every failure mode into a
-    `ToolResult` the model can read."""
+    """持有工具并执行调用，把每一种失败模式都变成模型读得懂的 `ToolResult`。"""
 
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
 
-    # -- registration -------------------------------------------------------- #
+    # -- 注册 --------------------------------------------------------------- #
 
     def add(self, tool: Tool) -> Tool:
         self._tools[tool.name] = tool
@@ -292,8 +282,8 @@ class ToolRegistry:
         max_output: int = 4_000,
         tags: list[str] | None = None,
     ) -> Any:
-        """Decorator. The docstring becomes the description the model sees, so
-        it is part of the prompt — worth writing carefully."""
+        """装饰器。**docstring 会变成模型看到的描述，也就是 prompt 的一部分**，
+        值得认真写。"""
 
         def wrap(fn: Callable[..., Any]) -> Callable[..., Any]:
             self.add(
@@ -312,7 +302,7 @@ class ToolRegistry:
 
         return wrap(_fn) if _fn is not None else wrap
 
-    # -- lookup -------------------------------------------------------------- #
+    # -- 查找 --------------------------------------------------------------- #
 
     def get(self, name: str) -> Tool:
         if name not in self._tools:
@@ -338,22 +328,20 @@ class ToolRegistry:
         return [t.schema() for t in tools]
 
     def subset(self, names: list[str]) -> "ToolRegistry":
-        """A registry containing only `names`. Used by the eval harness to test
-        how tool-set size affects selection accuracy."""
+        """只含 `names` 的注册表。评测用它来测「工具集大小如何影响选择准确率」。"""
         r = ToolRegistry()
         for n in names:
             r.add(self.get(n))
         return r
 
-    # -- execution ----------------------------------------------------------- #
+    # -- 执行 --------------------------------------------------------------- #
 
     async def execute(self, call: ToolCall) -> ToolResult:
-        """Never raises. Every outcome becomes a `ToolResult`.
+        """**永不抛异常。** 每一种结局都变成一个 `ToolResult`。
 
-        This is deliberate: the agent loop must always be able to append an
-        observation for a tool call it emitted, otherwise the message history
-        becomes invalid (an assistant tool_call with no matching tool result is
-        rejected by every provider).
+        这是刻意的：Agent 循环必须永远有办法为它发出的每次工具调用追加一条观察，
+        否则消息历史就非法了（一个没有对应 tool result 的 assistant tool_call
+        会被所有 provider 拒绝）。
         """
         started = time.perf_counter()
 
@@ -393,7 +381,7 @@ class ToolRegistry:
                 latency_ms=elapsed(),
                 arguments=call.arguments,
             )
-        except Exception as exc:  # noqa: BLE001 - tools are third-party code
+        except Exception as exc:  # noqa: BLE001 - 工具是第三方代码，什么都可能抛
             return ToolResult(
                 call_id=call.id,
                 name=call.name,
@@ -405,11 +393,10 @@ class ToolRegistry:
             )
 
     async def execute_many(self, calls: list[ToolCall]) -> list[ToolResult]:
-        """Run independent calls concurrently, preserving order.
+        """并发执行互相独立的调用，并保持顺序。
 
-        Models emit parallel tool calls in one turn; running them serially turns
-        a 300 ms step into a 1.2 s step for no reason. Order is preserved because
-        results are matched back to calls by position downstream.
+        模型会在一轮里发出多个并行工具调用；串行执行会毫无理由地把一个 300ms 的
+        步骤拖成 1.2s。保持顺序是因为下游是按位置把结果匹配回调用的。
         """
         if not calls:
             return []
@@ -419,7 +406,7 @@ class ToolRegistry:
 
 
 # --------------------------------------------------------------------------- #
-# function -> Tool
+# 函数 -> Tool
 # --------------------------------------------------------------------------- #
 
 
@@ -437,7 +424,7 @@ def build_tool(
     sig = inspect.signature(fn)
     try:
         hints = get_type_hints(fn)
-    except Exception:  # noqa: BLE001 - unresolvable forward refs
+    except Exception:  # noqa: BLE001 - 解析不了的前向引用
         hints = {}
 
     props: dict[str, Any] = {}
@@ -479,7 +466,7 @@ def build_tool(
 
 
 def _summary_of(doc: str) -> str:
-    """Everything before the `Args:` block, collapsed to one paragraph."""
+    """取 `Args:` 之前的所有内容，压成一段。"""
     if not doc:
         return ""
     body: list[str] = []
@@ -491,11 +478,11 @@ def _summary_of(doc: str) -> str:
 
 
 def _parse_param_docs(doc: str) -> dict[str, str]:
-    """Pull `name: description` pairs out of a Google-style `Args:` block.
+    """从 Google 风格的 `Args:` 块里抠出 `名字: 描述` 对。
 
-    Parameter descriptions are the highest-leverage prompt text in a tool schema
-    — they are what stops a model from guessing units or formats — so it is worth
-    reading them out of the docstring instead of duplicating them in a decorator.
+    **参数描述是整个工具 schema 里杠杆率最高的 prompt 文本**——它是阻止模型
+    瞎猜单位和格式的东西。所以值得从 docstring 里读出来，而不是在装饰器参数里
+    再写一遍（写两遍就一定会不同步）。
     """
     out: dict[str, str] = {}
     lines = doc.splitlines()

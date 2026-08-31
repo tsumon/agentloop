@@ -1,27 +1,24 @@
-"""HTTP surface: one SSE endpoint that streams a run, plus enough introspection
-for the UI to explain itself.
+"""HTTP 层：一个把运行过程流式推出去的 SSE 端点，外加刚好够界面自我说明的内省
+接口。
 
-The design decision worth defending here is that the server owns *no* agent
-logic. It builds an `Agent`, forwards `Event`s to the wire, and translates HTTP
-disconnects into task cancellation. Every guard, budget and retry lives in
-`loop.py`, which is why the CLI, the test suite and this server all observe
-identical behaviour.
+这里值得辩护的设计决定是：服务端**不持有**任何 Agent 逻辑。它只是建一个 `Agent`、
+把 `Event` 转发到线上、再把 HTTP 断连翻译成 task 取消。所有护栏、预算和重试都住在
+`loop.py` 里——这正是 CLI、测试套件和这个服务端行为完全一致的原因。
 
-Three things that are easy to get wrong and are handled deliberately:
+三件容易做错、这里刻意处理过的事：
 
-* **Disconnect must cancel the run.** Without it, a user closing the tab leaves a
-  model call burning tokens with nobody to read the answer. `run_stream`'s
-  consumer-abandoned path does the cancelling; we just have to actually stop
-  iterating, which `await request.is_disconnected()` lets us detect.
+* **断连必须取消运行。** 否则用户一关标签页，就留下一次模型调用在那儿烧 token，
+  而答案已经没人看了。真正执行取消的是 `run_stream` 里「消费者放弃」的那条分支；
+  我们要做的只是真的停止迭代，而 `await request.is_disconnected()` 让我们能察觉
+  到这件事。
 
-* **Approval over a one-way stream.** SSE is server-to-client only, so a
-  `dangerous` tool call cannot be approved on the same connection. The run parks
-  on an `asyncio.Event` and the client answers via a separate POST keyed by
-  run id. That is also why pending approvals are held in a process-local
-  registry rather than passed through the stream.
+* **在单向流上做审批。** SSE 只能服务端推给客户端，所以一次 `dangerous` 工具调用
+  没办法在同一条连接上被批准。运行会 park 在一个 `asyncio.Event` 上，客户端通过
+  另一个按 run id 索引的 POST 来回答。这也是待审批项存在进程本地的注册表里、
+  而不是塞进流里的原因。
 
-* **Nothing is trusted from the request body.** Budgets are clamped server-side.
-  A demo deployed publicly should not let a caller set `max_steps=10000`.
+* **请求体里的东西一概不信。** 预算在服务端夹紧。一个公开部署的 demo，不该让调用
+  方设 `max_steps=10000`。
 """
 
 from __future__ import annotations
@@ -47,12 +44,11 @@ from .tools.builtins import SandboxConfig, build_default_registry
 from .types import Event, ToolCall
 
 # --------------------------------------------------------------------------- #
-# limits
+# 上限
 # --------------------------------------------------------------------------- #
 
-#: Hard ceilings applied to anything a client asks for. A public demo is an open
-#: invitation to spend someone else's money, so these are not negotiable per
-#: request — only lowerable.
+#: 客户端要什么都先过这几道硬上限。一个公开的 demo 等于明着邀请别人花你的钱，
+#: 所以这些值不接受按请求协商——只能往下调。
 MAX_STEPS_CEILING = 24
 MAX_TOKENS_CEILING = 200_000
 MAX_WALL_CLOCK_CEILING = 600.0
@@ -64,7 +60,7 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 # --------------------------------------------------------------------------- #
-# request/response models
+# 请求/响应模型
 # --------------------------------------------------------------------------- #
 
 
@@ -101,7 +97,7 @@ class ApprovalDecision(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
-# approval bridge
+# 审批桥接
 # --------------------------------------------------------------------------- #
 
 
@@ -113,11 +109,10 @@ class _PendingApproval:
 
 
 class ApprovalBroker:
-    """Parks a run until a human answers, or until the timeout denies for them.
+    """把一次运行 park 住，直到有人回答，或者超时替他拒绝。
 
-    In-process and non-persistent on purpose. Surviving a restart would mean a
-    durable store, and an approval that outlives the connection it belongs to is
-    meaningless anyway — the run it was gating is already gone.
+    进程内、不持久化，这是故意的。要扛得住重启就得上持久化存储，而一个活得比
+    自己所属连接还久的审批本来就没有意义——它拦着的那次运行早就没了。
     """
 
     def __init__(self, timeout: float = 120.0) -> None:
@@ -125,7 +120,7 @@ class ApprovalBroker:
         self._pending: dict[str, dict[str, _PendingApproval]] = {}
 
     def waiter(self, run_id: str) -> Any:
-        """Build the `ApprovalFn` the agent will await on."""
+        """造出 Agent 将要 await 的那个 `ApprovalFn`。"""
 
         async def ask(call: ToolCall) -> bool:
             slot = _PendingApproval(call)
@@ -133,9 +128,9 @@ class ApprovalBroker:
             try:
                 await asyncio.wait_for(slot.event.wait(), timeout=self.timeout)
             except asyncio.TimeoutError:
-                # Deny on timeout. The alternative — approve — means an
-                # unattended tab can authorise a destructive call, which is the
-                # exact thing approval mode exists to prevent.
+                # 超时按拒绝处理。反过来（超时算批准）意味着一个没人看着的
+                # 浏览器标签页就能授权一次破坏性调用，而这恰恰是审批模式存在
+                # 的目的。
                 return False
             finally:
                 self._pending.get(run_id, {}).pop(call.id, None)
@@ -152,8 +147,8 @@ class ApprovalBroker:
         return True
 
     def forget(self, run_id: str) -> None:
-        """Release any waiters when a run ends, so a cancelled run cannot leak
-        a coroutine parked forever on an event nobody will set."""
+        """运行结束时把所有等待者放掉，免得一次被取消的运行漏出一个协程，
+        永远 park 在一个再也不会有人 set 的 event 上。"""
         for slot in self._pending.pop(run_id, {}).values():
             slot.approved = False
             slot.event.set()
@@ -163,17 +158,16 @@ class ApprovalBroker:
 
 
 # --------------------------------------------------------------------------- #
-# SSE encoding
+# SSE 编码
 # --------------------------------------------------------------------------- #
 
 
 def sse(event: str, data: dict[str, Any]) -> str:
-    """Encode one SSE frame.
+    """编码一个 SSE 帧。
 
-    `json.dumps` with `ensure_ascii=False` keeps non-ASCII readable in devtools;
-    the SSE spec is UTF-8 so this is safe. Newlines inside the payload would
-    break framing, but JSON escapes them, which is the other reason the body is
-    always JSON even for trivial events.
+    `json.dumps` 带 `ensure_ascii=False`，非 ASCII 字符在 devtools 里能直接看懂；
+    SSE 规范本来就是 UTF-8，所以这样是安全的。payload 里的换行会破坏分帧，但 JSON
+    会把它转义掉——这也是即使再琐碎的事件、body 也一律用 JSON 的另一个理由。
     """
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -184,11 +178,11 @@ def sse(event: str, data: dict[str, Any]) -> str:
 
 
 def build_sandbox() -> SandboxConfig:
-    """Sandbox for tools, from the environment.
+    """从环境变量里读出给工具用的沙箱配置。
 
-    Defaults to a `workspace/` directory next to the process, created on demand.
-    Setting `AGENTLOOP_WORKSPACE=` (empty) disables file tools entirely, which is
-    what you want if this is exposed to the internet.
+    默认是进程旁边那个 `workspace/` 目录，用到的时候才创建。把
+    `AGENTLOOP_WORKSPACE=` 设成空值会彻底关掉文件类工具——如果这东西暴露在公网
+    上，你要的就是这个。
     """
     raw = os.getenv("AGENTLOOP_WORKSPACE", "workspace")
     root: Optional[Path]
@@ -222,14 +216,12 @@ def create_app(
     registry = build_default_registry(cfg)
     broker = ApprovalBroker(timeout=approval_timeout)
 
-    # The after-sales pack is mounted alongside the generic tools, because the
-    # scenario is what the console is actually for — without it the example
-    # prompts reference orders the server has never heard of.
+    # 售后工具包和通用工具挂在一起，因为这个场景才是控制台真正的用途——没有它，
+    # 示例 prompt 里提到的那些订单，服务端根本没听说过。
     #
-    # One store for the whole process, not one per run: a refund issued in one
-    # conversation has to still be there in the next, or the double-refund guard
-    # has nothing to guard. That also means the demo is stateful and drifts as
-    # people play with it; restarting the server resets it.
+    # 整个进程共用一个 store，而不是每次运行一个：这次对话里退掉的款，下次对话
+    # 里必须还在，否则「防重复退款」那道护栏就没东西可防了。这也意味着这个 demo
+    # 是有状态的，会随着大家玩而慢慢漂移；重启服务端就重置了。
     retail_store = None
     if with_retail is None:
         with_retail = os.getenv("AGENTLOOP_RETAIL", "1") != "0"
@@ -244,7 +236,7 @@ def create_app(
     app.state.broker = broker
     app.state.retail = retail_store
 
-    # -- introspection ------------------------------------------------------- #
+    # -- 内省 --------------------------------------------------------------- #
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -257,10 +249,10 @@ def create_app(
 
     @app.get("/api/providers")
     async def providers() -> dict[str, Any]:
-        """What the UI shows in its provider badge.
+        """界面上那个 provider 徽标显示的内容。
 
-        Reports `active` by actually building the provider, so the badge reflects
-        the same resolution the run will do rather than a second guess at it.
+        `active` 是真的把 provider 建出来之后报的，所以徽标反映的就是运行时会走
+        的同一套解析结果，而不是另外再猜一遍。
         """
         active = describe_active(build_provider())
         return {"active": active, "available": available_providers()}
@@ -288,7 +280,7 @@ def create_app(
             ],
         }
 
-    # -- the run stream ------------------------------------------------------ #
+    # -- 运行流 ------------------------------------------------------------- #
 
     @app.post("/api/run")
     async def run(req: RunRequest, request: Request) -> StreamingResponse:
@@ -316,8 +308,8 @@ def create_app(
         )
 
         async def body() -> AsyncIterator[str]:
-            # Sent before the loop starts so the client can render the header
-            # (provider, model, run id) without waiting on the first model call.
+            # 在循环开始之前就发出去，这样客户端不用等第一次模型调用就能把头部
+            # （provider、模型、run id）渲染出来。
             yield sse(
                 "meta",
                 {
@@ -331,16 +323,16 @@ def create_app(
             try:
                 async for ev in run_stream(agent, req.task, run_id=run_id):
                     if await request.is_disconnected():
-                        # Returning here exits the `async for`, which triggers
-                        # run_stream's consumer-abandoned branch and cancels the
-                        # underlying run. Not doing this leaves a model call
-                        # spending tokens for a client that has gone away.
+                        # 在这里 return 会退出 `async for`，从而触发 run_stream
+                        # 里「消费者放弃」的那条分支，把底下这次运行取消掉。
+                        # 不这么做，就会留一次模型调用继续为一个早就走人的客户端
+                        # 烧 token。
                         return
                     yield sse(ev.type, ev.to_dict())
             except Exception as exc:  # noqa: BLE001
-                # `Agent.run` does not raise, so reaching here means the bridge
-                # or the encoder broke. Tell the client rather than closing the
-                # stream silently: a truncated SSE stream looks like a hang.
+                # `Agent.run` 不会抛异常，所以走到这里说明是桥接层或者编码器坏
+                # 了。要告诉客户端，而不是默默把流关掉：一条被截断的 SSE 流看上
+                # 去跟挂死一模一样。
                 yield sse(
                     "error",
                     {"type": "error", "data": {"error": f"{type(exc).__name__}: {exc}", "fatal": True}},
@@ -354,8 +346,8 @@ def create_app(
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache, no-transform",
-                # nginx buffers SSE by default, which makes a streaming demo look
-                # like a slow non-streaming one.
+                # nginx 默认会缓冲 SSE，那会让一个流式 demo 看起来像个慢吞吞的
+                # 非流式 demo。
                 "X-Accel-Buffering": "no",
                 "Connection": "keep-alive",
             },
@@ -371,7 +363,7 @@ def create_app(
             )
         return JSONResponse({"ok": True})
 
-    # -- static UI ----------------------------------------------------------- #
+    # -- 静态界面 ----------------------------------------------------------- #
 
     web_dir = Path(__file__).parent / "web"
     if web_dir.is_dir():

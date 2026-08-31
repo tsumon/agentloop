@@ -1,28 +1,23 @@
-"""Refund arithmetic.
+"""退款金额计算。
 
-Pure functions over plain dicts, deliberately separated from the tool wrappers
-in `tools.py`. The split pays for itself twice: these can be unit-tested without
-an agent anywhere in the picture, and the eval harness can assert on an exact
-integer instead of grepping prose for a number.
+输入输出都是普通 dict 的纯函数，刻意和 `tools.py` 里的工具封装分开。这一刀切下去
+赚了两次：这些函数可以在画面里完全没有 Agent 的情况下做单测；评测框架也可以直接
+断言一个精确的整数，而不是在一堆文字里 grep 数字。
 
-Three rules carry all the subtlety, and each one is a bug I have seen ship:
+所有微妙之处都压在三条规则上，而且每一条我都见过它上线出事：
 
-1. **An order-level coupon must be prorated across lines.** Refund one line of a
-   ¥100-off order at list price and the customer nets more than they paid;
-   refund every line that way and the merchant funds the coupon twice. The
-   shares are allocated by largest remainder so they sum to the coupon exactly —
-   rounding each line independently leaves a stray cent that reconciliation
-   later has to chase.
+1. **订单级优惠券必须按行分摊。** 一张整单减 ¥100 的订单，按标价退掉其中一行，
+   客户到手的钱就比他付的多；每一行都这么退，商家等于把这张券补贴了两遍。分摊用
+   **最大余数法**，保证各行之和**正好**等于券的金额——如果每行各自四舍五入，会剩下
+   一分钱的零头，最后是对账的人满世界追着它跑。
 
-2. **Fault determines three separate things.** Whether the restocking fee
-   applies, whether shipping comes back, and whether the furniture pickup fee is
-   charged. They are easy to reason about one at a time and easy to get
-   inconsistent, so they are all derived from one `merchant_at_fault` boolean.
+2. **责任归属一次决定三件事。** 收不收手续费、退不退运费、收不收家具上门费。这三件
+   事分开想都很容易想明白，也很容易彼此不一致，所以它们全都由同一个
+   `merchant_at_fault` 布尔值推出来。
 
-3. **Prior refunds cap the new one.** Without this, "refund the keyboard" twice
-   pays out twice. The cap is enforced in `issue_refund`, not here, because this
-   module quotes and the tool commits — but the quote reports the remaining
-   balance so the model can see it before asking.
+3. **已退金额封住这次能退的上限。** 没有这一条，「退键盘」说两遍就会打两次款。
+   上限是在 `issue_refund` 里执行的，不在这里——这个模块只报价，工具才落账——但
+   报价里会带上剩余可退余额，让模型在开口之前就看得见。
 """
 
 from __future__ import annotations
@@ -41,25 +36,24 @@ from .data import (
 
 
 class RefundError(Exception):
-    """Raised for a request that is arithmetically fine but not allowed.
+    """请求本身算得通、但规则上不允许时抛这个。
 
-    Separate from `ToolError` so this module stays importable without the tool
-    layer; `tools.py` translates it at the boundary.
+    和 `ToolError` 分开，是为了让这个模块脱离工具层也能被 import；`tools.py` 会在
+    边界上把它翻译过去。
     """
 
 
 # --------------------------------------------------------------------------- #
-# helpers
+# 辅助函数
 # --------------------------------------------------------------------------- #
 
 
 def _round_half_up(numerator: int, denominator: int) -> int:
-    """Integer division rounding .5 away from zero.
+    """整数除法，遇 .5 向远离零的方向进位。
 
-    Python's `round()` is banker's rounding — `round(2.5) == 2` — which is right
-    for statistics and wrong for money, where every jurisdiction and every
-    finance team expects half-up. Doing it on integers also avoids ever
-    materialising a float.
+    Python 的 `round()` 是银行家舍入——`round(2.5) == 2`——这在统计上是对的，在金额
+    上是错的：不管哪国法规、哪个财务团队，默认的都是四舍五入。全程用整数做，还顺带
+    保证了从头到尾没有一个浮点数被造出来过。
     """
     if denominator == 0:
         return 0
@@ -69,27 +63,25 @@ def _round_half_up(numerator: int, denominator: int) -> int:
 
 
 def allocate_discount(line_subtotals: list[int], discount_cents: int) -> list[int]:
-    """Split an order-level discount across lines, summing to it exactly.
+    """把订单级优惠拆到各行上，各行之和**正好**等于优惠总额。
 
-    Largest-remainder allocation: floor every share, then hand the leftover cents
-    to whichever lines were rounded down hardest. Proportional rounding done
-    per-line instead leaves the shares off by a cent or two, and the resulting
-    penny discrepancies are the classic thing finance notices six weeks later.
+    最大余数法：每一行先向下取整，剩下的零头分给「被砍得最狠」的那几行。换成每行
+    各自按比例四舍五入，各份之和就会差个一两分，而这种一分钱的差额，正是财务六周
+    之后才发现的经典问题。
     """
     total = sum(line_subtotals)
     if discount_cents <= 0 or total <= 0:
         return [0] * len(line_subtotals)
     if discount_cents >= total:
-        # A coupon bigger than the basket: give everything back, still exactly.
+        # 券比整篮商品还大：全额退回，同样是精确的。
         return list(line_subtotals)
 
     exact = [discount_cents * sub for sub in line_subtotals]
     floors = [e // total for e in exact]
     remainder = discount_cents - sum(floors)
 
-    # Rank by the fractional part we discarded, largest first. Index breaks ties
-    # so the result is deterministic — an eval that depends on allocation order
-    # must not flake.
+    # 按刚才丢掉的小数部分排序，大的在前。相等时用下标兜底，保证结果确定——一个
+    # 依赖分摊顺序的评测不能 flaky。
     order = sorted(
         range(len(line_subtotals)),
         key=lambda i: (-(exact[i] % total), i),
@@ -121,7 +113,7 @@ def days_since(value: Optional[str], now: Optional[datetime] = None) -> Optional
 
 
 # --------------------------------------------------------------------------- #
-# quote
+# 报价
 # --------------------------------------------------------------------------- #
 
 
@@ -131,9 +123,9 @@ class LineQuote:
     name: str
     category: str
     qty_returned: int
-    list_cents: int           # unit price * qty returned
-    discount_share_cents: int  # prorated coupon attributable to those units
-    paid_cents: int           # what the customer actually paid for them
+    list_cents: int           # 单价 * 退货件数
+    discount_share_cents: int  # 摊到这些件上的优惠券份额
+    paid_cents: int           # 客户实际为这些件付了多少
     restocking_fee_cents: int
     refund_cents: int
 
@@ -170,10 +162,9 @@ class RefundQuote:
 
     @property
     def total_cents(self) -> int:
-        # Clamped at zero: fees can in principle exceed a tiny refund, and paying
-        # a negative refund would mean charging the customer for returning
-        # something. If that ever happens the right answer is ¥0 plus a blocker,
-        # never a debit.
+        # 夹到零：手续费原则上可能超过一笔很小的退款，而退一个负数等于因为客户退货
+        # 反过来向他收钱。真出现这种情况，正确答案是 ¥0 加一条拦截理由，绝不是一笔
+        # 扣款。
         return max(0, self.subtotal_cents + self.shipping_refund_cents - self.pickup_fee_cents)
 
     @property
@@ -198,11 +189,10 @@ class RefundQuote:
         }
 
     def render(self) -> str:
-        """Human- and model-readable breakdown.
+        """人和模型都读得懂的明细。
 
-        Returned as a table rather than JSON because this is what the model
-        quotes back to the customer, and a model handed JSON tends to paste the
-        JSON. Every number it needs is in a labelled row.
+        返回表格而不是 JSON，因为这段东西是模型要转述给客户的，而你递给模型 JSON，
+        它就倾向于把 JSON 原样粘出去。它需要的每个数字都在一行带标签的文字里。
         """
         rows = [f"Refund quote for {self.order_id} — reason: {self.reason}"]
         if not self.eligible:
@@ -238,7 +228,7 @@ class RefundQuote:
 
 
 def order_total_cents(order: dict[str, Any]) -> int:
-    """What the customer actually paid: items, less coupon, plus shipping."""
+    """客户实际付了多少：商品金额，减优惠券，加运费。"""
     items = sum(i["unit_price_cents"] * i["qty"] for i in order["items"])
     return items - int(order.get("discount_cents", 0)) + int(order.get("shipping_cents", 0))
 
@@ -250,14 +240,13 @@ def quote_refund(
     *,
     now: Optional[datetime] = None,
 ) -> RefundQuote:
-    """Price a proposed return. Never mutates the order.
+    """给一次拟退货算钱。绝不修改 order。
 
     Args:
-        order: the order record.
-        returns: `[{"sku": ..., "qty": ...}, ...]` — what is coming back.
-        reason: one of `VALID_REASONS`.
-        now: injected for tests, so the return-window arithmetic is not a
-            function of the day the suite happens to run.
+        order: 订单记录。
+        returns: `[{"sku": ..., "qty": ...}, ...]` —— 要退回来的东西。
+        reason: `VALID_REASONS` 之一。
+        now: 测试注入用，这样退货窗口的算法就不取决于测试套件恰好在哪天跑。
     """
     if reason not in VALID_REASONS:
         raise RefundError(
@@ -293,7 +282,7 @@ def quote_refund(
         already_refunded_cents=sum(int(r["amount_cents"]) for r in order.get("refunds", [])),
     )
 
-    # -- eligibility ------------------------------------------------------- #
+    # -- 是否可退 ----------------------------------------------------------- #
 
     status = order.get("status")
     if status != "delivered":
@@ -326,11 +315,10 @@ def quote_refund(
                     f"{cat} items cannot be returned once opened ({', '.join(opened)})"
                 )
 
-    # -- per-line arithmetic ------------------------------------------------ #
+    # -- 逐行计算 ----------------------------------------------------------- #
 
-    # Coupon shares are computed over *all* lines, then the returned portion of
-    # each line takes its pro-rata slice. Allocating over only the returned lines
-    # would hand them the whole coupon and refund too little.
+    # 优惠券份额是在**所有**行上算出来的，然后每行里被退掉的那部分再按比例切一刀。
+    # 如果只在被退的那几行之间分摊，等于把整张券都压在它们身上，退出去的钱就少了。
     all_subtotals = [i["unit_price_cents"] * i["qty"] for i in order["items"]]
     shares = allocate_discount(all_subtotals, int(order.get("discount_cents", 0)))
 
@@ -340,7 +328,7 @@ def quote_refund(
             continue
         qty = wanted[sku]
         list_cents = item["unit_price_cents"] * qty
-        # Within a line, the coupon share splits by quantity.
+        # 在一行内部，优惠券份额再按件数分。
         share = _round_half_up(shares[idx] * qty, item["qty"])
         paid = list_cents - share
 
@@ -362,7 +350,7 @@ def quote_refund(
             )
         )
 
-    # -- order-level adjustments -------------------------------------------- #
+    # -- 订单级调整 --------------------------------------------------------- #
 
     returning_everything = all(
         wanted.get(i["sku"], 0) == i["qty"] for i in order["items"]

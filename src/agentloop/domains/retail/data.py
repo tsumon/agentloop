@@ -1,15 +1,13 @@
-"""Seed data for the after-sales scenario.
+"""售后场景的种子数据。
 
-Embedded in Python rather than loaded from a database so that `git clone && run`
-works with nothing installed. The shape, though, is deliberately the shape a
-real order service returns — nested line items, order-level discounts, partial
-refund history — because the interesting bugs in a refund agent all live in that
-structure, not in the transport.
+直接写在 Python 里而不是从数据库读，是为了让 `git clone && run` 在什么都没装的
+情况下就能跑起来。但数据的形状是**刻意**照着真实订单服务的返回来的——嵌套的行项目、
+订单级优惠、部分退款历史——因为退款 Agent 里所有有意思的 bug 都长在这个结构上，
+不在传输层。
 
-**Money is integer cents everywhere.** Never floats. `0.1 + 0.2 != 0.3` is not a
-curiosity when the output is a refund amount; it is a support ticket. Every
-public value in this module is an `int` in 分, and formatting to yuan happens
-once, at the boundary, in `format_cny`.
+**金额全程是整数分。** 绝不用浮点。当输出是一笔退款金额的时候，`0.1 + 0.2 != 0.3`
+就不是什么趣闻了，它是一张工单。这个模块对外的每一个金额都是以分为单位的 `int`，
+换算成元只在边界上发生一次，在 `format_cny` 里。
 """
 
 from __future__ import annotations
@@ -17,15 +15,15 @@ from __future__ import annotations
 from typing import Any
 
 # --------------------------------------------------------------------------- #
-# money
+# 金额
 # --------------------------------------------------------------------------- #
 
 
 def format_cny(cents: int) -> str:
-    """Render integer cents as ¥ with two decimals.
+    """把整数分渲染成带两位小数的 ¥ 金额。
 
-    The only place cents become a decimal string. Keeping the conversion in one
-    function means a rounding change is a one-line diff rather than a hunt.
+    分变成小数字符串的唯一出口。把换算收在一个函数里，意味着改一次舍入规则是一行
+    diff，而不是一场全局搜捕。
     """
     sign = "-" if cents < 0 else ""
     cents = abs(int(cents))
@@ -33,12 +31,11 @@ def format_cny(cents: int) -> str:
 
 
 def parse_cny(text: str) -> int:
-    """Parse a yuan string to integer cents.
+    """把元的字符串解析成整数分。
 
-    Accepts what a model actually emits: `"¥12.30"`, `"12.3"`, `"12"`, `"1,234.5"`.
-    Rejects anything with sub-cent precision rather than silently rounding it,
-    because a model asking to refund `12.345` has made an arithmetic error and
-    hiding it produces an off-by-a-fraction discrepancy nobody can trace.
+    接受模型实际会吐出来的那些写法：`"¥12.30"`、`"12.3"`、`"12"`、`"1,234.5"`。
+    遇到比分更细的精度直接拒绝，而不是悄悄四舍五入——模型要求退 `12.345`，说明它
+    算错了，替它遮掉只会留下一笔差着零头、谁也追不到源头的账。
     """
     s = str(text).strip().replace("¥", "").replace("￥", "").replace(",", "").replace(" ", "")
     if not s:
@@ -62,12 +59,11 @@ def parse_cny(text: str) -> int:
 
 
 # --------------------------------------------------------------------------- #
-# catalogue
+# 商品目录
 # --------------------------------------------------------------------------- #
 
-#: Return windows and restocking rules, per category. Real policy engines are
-#: far more elaborate; the point here is that the agent must *look this up*
-#: rather than infer it, because the values are arbitrary and unguessable.
+#: 分品类的退货窗口和手续费规则。真实的策略引擎比这复杂得多；这里的重点是 Agent
+#: 必须**去查**这张表，而不是靠推断——这些数值是拍脑袋定的，猜不出来。
 CATEGORY_POLICY: dict[str, dict[str, Any]] = {
     "electronics": {
         "return_window_days": 15,
@@ -95,9 +91,8 @@ CATEGORY_POLICY: dict[str, dict[str, Any]] = {
     },
 }
 
-#: Reasons that make the merchant at fault. Drives three separate rules —
-#: restocking fee waiver, shipping refund, and pickup fee waiver — so a model
-#: that guesses at one of them usually gets the other two wrong too.
+#: 判定为商家责任的原因。它同时驱动三条互相独立的规则——免手续费、退运费、免上门费
+#: ——所以模型只要猜错其中一条，另外两条通常也跟着一起错。
 MERCHANT_FAULT_REASONS = frozenset({"defective", "wrong_item", "damaged_in_transit", "not_delivered"})
 
 VALID_REASONS = frozenset(
@@ -108,16 +103,15 @@ PICKUP_FEE_CENTS = 8_000
 
 
 # --------------------------------------------------------------------------- #
-# orders
+# 订单
 # --------------------------------------------------------------------------- #
 
-#: Each order is a snapshot as the order service would return it.
+#: 每条订单都是一份快照，形状就是订单服务会返回的那个样子。
 #:
-#: `discount_cents` is an **order-level** coupon, not attributable to any single
-#: line. Refunding one line of a discounted order therefore has to refund that
-#: line's *prorated* share, not its list price — otherwise refunding every line
-#: one at a time returns more money than the customer ever paid. That is the
-#: single most common real bug in refund logic and SO-1002 exists to catch it.
+#: `discount_cents` 是**订单级**优惠券，摊不到任何单独一行上。所以退一张带券订单里
+#: 的某一行，要退的是这一行**按比例分摊之后**的金额，而不是它的标价——否则把每一行
+#: 挨个退一遍，退出去的钱会比客户付的还多。这是退款逻辑里最常见的线上 bug，
+#: SO-1002 这条数据就是专门用来抓它的。
 ORDERS: dict[str, dict[str, Any]] = {
     "SO-1001": {
         "order_id": "SO-1001",
@@ -145,8 +139,7 @@ ORDERS: dict[str, dict[str, Any]] = {
         "status": "delivered",
         "delivered_at": "2026-08-23T11:20:00+08:00",
         "shipping_cents": 0,
-        # ¥100 off the whole order. Two lines, so neither line's list price is
-        # what the customer actually paid for it.
+        # 整单减 ¥100。两行商品，所以哪一行的标价都不等于客户实际为它付的钱。
         "discount_cents": 10_000,
         "tracking_no": "JD9988776655",
         "items": [
@@ -176,8 +169,8 @@ ORDERS: dict[str, dict[str, Any]] = {
         "refunds": [],
     },
     "SO-1004": {
-        # Already partially refunded. Any correct agent must subtract this, and
-        # `issue_refund` must refuse to exceed the remaining balance.
+        # 已经退过一部分。任何正确的 Agent 都必须把这笔减掉，而且 `issue_refund`
+        # 必须拒绝超出剩余可退余额的请求。
         "order_id": "SO-1004",
         "customer_id": "C-102",
         "placed_at": "2026-08-27T21:15:00+08:00",
@@ -197,7 +190,7 @@ ORDERS: dict[str, dict[str, Any]] = {
         ],
     },
     "SO-1005": {
-        # In transit: not delivered, so the return window has not started.
+        # 在途：还没签收，所以退货窗口根本还没开始算。
         "order_id": "SO-1005",
         "customer_id": "C-102",
         "placed_at": "2026-08-30T13:00:00+08:00",
@@ -224,7 +217,7 @@ CUSTOMERS: dict[str, dict[str, Any]] = {
               "tier": "bronze", "joined": "2026-07-19"},
 }
 
-#: Simulated carrier events, keyed by tracking number.
+#: 模拟的物流轨迹，按运单号索引。
 SHIPMENTS: dict[str, dict[str, Any]] = {
     "SF1234567890": {"carrier": "SF Express", "status": "delivered",
                      "last_event": "2026-08-26T14:03:00+08:00 signed for by recipient"},
@@ -240,11 +233,10 @@ SHIPMENTS: dict[str, dict[str, Any]] = {
 
 
 def fresh_orders() -> dict[str, dict[str, Any]]:
-    """A deep-ish copy, so a run that issues refunds cannot leak into the next.
+    """一份（差不多算）深的拷贝，这样某次运行退过的款不会漏到下一次去。
 
-    Tests and evals both create a store per run. Sharing module state between
-    them makes failures depend on execution order, which is the worst kind of
-    flake to debug.
+    测试和评测都是一次运行建一个 store。让它们共享模块级状态，会让失败取决于执行
+    顺序，而那是最难查的一类 flaky。
     """
     import copy
 

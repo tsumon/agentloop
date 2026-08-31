@@ -1,25 +1,24 @@
-"""Error taxonomy.
+"""错误分类。
 
-The loop treats errors differently depending on whether they are worth a retry,
-worth telling the model about, or fatal.  Keeping that decision in the exception
-type (instead of string-matching messages at the call site) is what makes the
-retry policy in `retry.py` provider-agnostic.
+循环对错误的处理分三档：值得重试的、值得告诉模型的、以及致命的。把这个判断
+放在异常类型里（而不是在调用点对错误消息做字符串匹配），正是 `retry.py` 里的
+重试策略能做到 provider 无关的原因。
 """
 
 from __future__ import annotations
 
 
 class AgentLoopError(Exception):
-    """Base class for everything this package raises."""
+    """本包抛出的所有异常的基类。"""
 
 
 # --------------------------------------------------------------------------- #
-# provider errors
+# provider 错误
 # --------------------------------------------------------------------------- #
 
 
 class ProviderError(AgentLoopError):
-    """Something went wrong talking to the model."""
+    """跟模型通信时出了问题。"""
 
     retryable: bool = False
 
@@ -29,7 +28,7 @@ class ProviderError(AgentLoopError):
 
 
 class RateLimited(ProviderError):
-    """429 / quota exhausted. Always worth backing off."""
+    """429 / 配额耗尽。任何时候都值得退避重试。"""
 
     retryable = True
 
@@ -39,39 +38,39 @@ class RateLimited(ProviderError):
 
 
 class ProviderUnavailable(ProviderError):
-    """5xx, connection reset, DNS failure — transient by assumption."""
+    """5xx、连接被重置、DNS 失败——默认当成瞬时故障。"""
 
     retryable = True
 
 
 class AuthError(ProviderError):
-    """Bad or missing credentials. Retrying will not help."""
+    """凭证错误或缺失。重试没有任何用。"""
 
     retryable = False
 
 
 class BadRequest(ProviderError):
-    """We sent something the provider rejected (context too long, bad schema)."""
+    """我们发过去的东西被 provider 拒了（上下文太长、schema 不合法）。"""
 
     retryable = False
 
 
 class ProviderNotConfigured(AgentLoopError):
-    """No usable credentials for the requested provider.
+    """请求的 provider 没有可用凭证。
 
-    Raised by the factory rather than the provider so the caller can fall back
-    to the mock provider and still show a working demo.
+    由工厂函数抛出而不是 provider 自己抛，这样调用方可以回退到 mock provider，
+    demo 照样跑得起来。
     """
 
 
 # --------------------------------------------------------------------------- #
-# tool errors
+# 工具错误
 # --------------------------------------------------------------------------- #
 
 
 class ToolError(AgentLoopError):
-    """Raised inside a tool. Surfaced *to the model* as an observation, not to
-    the user as a crash — the model is usually able to correct itself."""
+    """在工具内部抛出。作为一条观察呈现*给模型*，而不是作为崩溃丢给用户——
+    模型通常有能力自己纠正。"""
 
 
 class ToolNotFound(ToolError):
@@ -79,7 +78,7 @@ class ToolNotFound(ToolError):
 
 
 class ToolValidationError(ToolError):
-    """Arguments failed schema validation before the tool body ran."""
+    """参数没通过 schema 校验，工具函数体还没跑。"""
 
 
 class ToolTimeout(ToolError):
@@ -87,16 +86,16 @@ class ToolTimeout(ToolError):
 
 
 class ToolDenied(ToolError):
-    """Blocked by policy (unapproved side effect, path escape, blocked host)."""
+    """被策略拦下（未获批准的副作用、路径逃逸、被禁的 host）。"""
 
 
 # --------------------------------------------------------------------------- #
-# loop control
+# 循环控制
 # --------------------------------------------------------------------------- #
 
 
 class BudgetExceeded(AgentLoopError):
-    """Step / token / wall-clock budget ran out."""
+    """步数 / token / 墙钟预算用尽。"""
 
     def __init__(self, message: str, *, kind: str) -> None:
         super().__init__(message)

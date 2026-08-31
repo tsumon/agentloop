@@ -1,33 +1,28 @@
-"""The built-in tool set.
+"""内置工具集。
 
-These are the tools the demo ships with. They are deliberately ordinary —
-arithmetic, files, HTTP, a code sandbox, search — because the interesting
-engineering is not *what* they do but the guards around them:
+这是 demo 自带的一套工具。它们**故意**都很平淡——算术、文件、HTTP、代码沙箱、
+搜索——因为有工程含量的不是它们*做什么*，而是它们外面那圈护栏：
 
-* **`read_file` / `write_file` / `list_files` cannot escape the sandbox root.**
-  The check is done on the fully resolved real path, after symlink resolution,
-  because `os.path.normpath` alone is defeated by a symlink pointing outward and
-  a prefix string comparison alone is defeated by `/root-evil` sharing a prefix
-  with `/root`.
+* **`read_file` / `write_file` / `list_files` 逃不出沙箱根目录。** 检查是在完全
+  解析过、跟完 symlink 之后的真实路径上做的。只用 `os.path.normpath` 会被一个
+  指向外面的 symlink 破掉；只做前缀字符串比较则会被 `/root-evil` 和 `/root`
+  共享前缀这种情况破掉。
 
-* **`http_get` blocks private address space.** A model that can fetch arbitrary
-  URLs on the server's behalf is an SSRF primitive: `http://169.254.169.254/`
-  is cloud instance metadata, `http://localhost:6379` is your Redis. Resolving
-  the hostname and rejecting private/loopback/link-local targets is the fix, and
-  it has to happen after DNS resolution because `evil.com` can resolve to
-  `127.0.0.1`.
+* **`http_get` 屏蔽私有地址段。** 一个能替服务器抓任意 URL 的模型就是一个 SSRF
+  原语：`http://169.254.169.254/` 是云上的实例元数据，`http://localhost:6379`
+  是你的 Redis。解析主机名、然后拒掉私有 / 回环 / 链路本地的目标，才是解法；而且
+  必须在 DNS 解析**之后**做，因为 `evil.com` 完全可以解析到 `127.0.0.1`。
 
-* **`python` runs in a subprocess with limits, not in-process.** In-process
-  `exec()` shares the interpreter with the server: a stray `sys.exit()`, an
-  infinite loop, or a 4 GB allocation takes the whole service down. A subprocess
-  with CPU/memory/output caps and a wall-clock kill contains all three.
+* **`python` 跑在带资源限制的子进程里，不在本进程内。** 进程内的 `exec()` 和
+  服务器共用同一个解释器：一句走神的 `sys.exit()`、一个死循环、或者一次 4 GB
+  的分配，都能把整个服务带走。带 CPU / 内存 / 输出上限、外加墙钟强杀的子进程，
+  三种情况全都兜住了。
 
-Approval gating distinguishes two kinds of reach. `write_file` and `python` are
-marked `dangerous=True`: they change something, and a wrong call is expensive to
-walk back. `http_get` and `web_search` are marked `reads_external=True`: they
-leave the process but only read, so they are recorded and shown, never gated.
-Gating both would mean a confirmation dialog on every search, which is how you
-teach someone to click "allow" without reading it.
+审批门控区分两种「向外伸手」。`write_file` 和 `python` 标了 `dangerous=True`：
+它们改变了什么东西，而一次错误调用的回滚代价很高。`http_get` 和 `web_search`
+标的是 `reads_external=True`：它们离开了本进程但只是读，所以只记录、只展示，
+从不拦截。两者都拦的话，就意味着每次搜索都弹一个确认框，而那正是把人训练成
+不看内容就点「允许」的做法。
 """
 
 from __future__ import annotations
@@ -55,34 +50,33 @@ from .registry import ToolRegistry
 from .safe_math import format_number, safe_eval
 
 # --------------------------------------------------------------------------- #
-# sandbox configuration
+# 沙箱配置
 # --------------------------------------------------------------------------- #
 
 
 @dataclass
 class SandboxConfig:
-    """Everything the tools are allowed to touch.
+    """工具被允许碰的一切。
 
-    Passed explicitly rather than read from globals so tests can build a
-    registry pointed at a temp directory, and so a deployment can narrow it
-    without editing tool code.
+    显式传进来，而不是从全局变量里读，这样测试可以造一个指向临时目录的注册表，
+    部署时也能收紧权限而不用改工具代码。
     """
 
-    #: filesystem root for all file tools; None disables them entirely
+    #: 所有文件工具的文件系统根目录；None 表示彻底禁用它们
     root: Optional[Path] = None
     max_read_bytes: int = 200_000
     max_write_bytes: int = 200_000
-    #: allow the file tools to modify anything at all
+    #: 是否允许文件工具做任何修改
     allow_write: bool = True
 
     #: HTTP
     allow_network: bool = True
     http_timeout: float = 15.0
     max_response_bytes: int = 100_000
-    #: if non-empty, only these hosts may be fetched
+    #: 非空时，只有这些 host 能被抓取
     allowed_hosts: tuple[str, ...] = ()
 
-    #: python subprocess
+    #: python 子进程
     allow_python: bool = True
     python_timeout: float = 10.0
     python_max_output: int = 20_000
@@ -95,16 +89,16 @@ class SandboxConfig:
 
 
 # --------------------------------------------------------------------------- #
-# path safety
+# 路径安全
 # --------------------------------------------------------------------------- #
 
 
 def resolve_in_sandbox(cfg: SandboxConfig, path: str) -> Path:
-    """Resolve `path` and prove it stays inside the sandbox root.
+    """解析 `path`，并证明它没跑出沙箱根目录。
 
-    The order matters. `Path.resolve()` first (which follows symlinks and
-    normalises `..`), then containment via `relative_to`. Doing it the other way
-    round — checking the string before resolving — is the classic traversal bug.
+    顺序很关键。先 `Path.resolve()`（它会跟完 symlink 并规范化 `..`），再用
+    `relative_to` 判断包含关系。反过来做——解析之前先检查字符串——就是那个经典的
+    路径穿越漏洞。
     """
     root = cfg.require_root().resolve()
     candidate = (root / path).resolve() if not os.path.isabs(path) else Path(path).resolve()
@@ -120,18 +114,18 @@ def resolve_in_sandbox(cfg: SandboxConfig, path: str) -> Path:
 
 
 # --------------------------------------------------------------------------- #
-# SSRF guard
+# SSRF 护栏
 # --------------------------------------------------------------------------- #
 
 _BLOCKED_SCHEMES = {"file", "ftp", "gopher", "data", "dict", "sftp", "ldap"}
 
 
 def assert_url_allowed(cfg: SandboxConfig, url: str) -> str:
-    """Reject anything that is not a public http(s) endpoint.
+    """拒掉一切不是公网 http(s) 端点的东西。
 
-    Resolution happens here, not in the HTTP client, because the decision needs
-    the *resolved* address: a DNS record under an attacker's control can point a
-    perfectly innocent-looking hostname at 127.0.0.1 or at cloud metadata.
+    解析放在这里做而不是交给 HTTP 客户端，是因为这个判断需要的是*解析之后*的
+    地址：一条攻击者控制的 DNS 记录，能把一个看着人畜无害的主机名指到 127.0.0.1
+    或者云元数据上。
     """
     if not cfg.allow_network:
         raise ToolDenied("network access is disabled in this deployment")
@@ -153,7 +147,7 @@ def assert_url_allowed(cfg: SandboxConfig, url: str) -> str:
     ):
         raise ToolDenied(f"host {host!r} is not in the allow-list")
 
-    # Obvious loopback names never make it as far as DNS.
+    # 一眼就是回环的名字，根本走不到 DNS 那一步。
     if host in ("localhost", "localhost.localdomain", "ip6-localhost", "metadata"):
         raise ToolDenied("refusing to fetch loopback addresses")
 
@@ -171,7 +165,7 @@ def assert_url_allowed(cfg: SandboxConfig, url: str) -> str:
         if (
             ip.is_private
             or ip.is_loopback
-            or ip.is_link_local  # 169.254.0.0/16 — cloud instance metadata
+            or ip.is_link_local  # 169.254.0.0/16 —— 云上的实例元数据
             or ip.is_reserved
             or ip.is_multicast
             or ip.is_unspecified
@@ -184,7 +178,7 @@ def assert_url_allowed(cfg: SandboxConfig, url: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# python subprocess sandbox
+# python 子进程沙箱
 # --------------------------------------------------------------------------- #
 
 _PY_PREAMBLE = """\
@@ -205,20 +199,19 @@ def run_python_sandboxed(
     max_output: int,
     workdir: Optional[Path] = None,
 ) -> str:
-    """Execute `code` in a fresh interpreter with resource limits.
+    """在一个全新的解释器里执行 `code`，并加上资源限制。
 
-    `RLIMIT_AS` caps address space so a runaway allocation dies instead of
-    swapping the host. `RLIMIT_CPU` catches busy loops that a wall-clock timeout
-    would only notice later. `RLIMIT_NPROC` at zero stops the child from forking
-    its way around either limit. The wall-clock `timeout` remains as the backstop
-    for code that blocks without burning CPU (`time.sleep`, a socket read).
+    `RLIMIT_AS` 卡住地址空间，让失控的内存分配直接死掉，而不是把宿主机拖进
+    swap。`RLIMIT_CPU` 抓的是死循环——光靠墙钟超时只会晚一些才发现。
+    `RLIMIT_NPROC` 设成 0，是为了不让子进程靠 fork 绕开上面两条限制。墙钟
+    `timeout` 继续留着兜底，管的是那些不烧 CPU 也能一直阻塞的代码
+    （`time.sleep`、一次 socket 读）。
 
-    This is defence in depth, not a jail: it is not a container and does not
-    claim to be. It is the right amount of isolation for a demo that must run on
-    a laptop with no Docker daemon, and the boundary is documented so a
-    production deployment knows to replace it.
+    这是纵深防御，不是牢笼：它不是容器，也不自称是。对于一个必须能在没装
+    Docker 的笔记本上跑起来的 demo，这是合适的隔离强度；边界写在文档里，
+    生产部署的人自然知道要把这块换掉。
     """
-    if sys.platform == "win32":  # pragma: no cover - rlimits are POSIX-only
+    if sys.platform == "win32":  # pragma: no cover - rlimit 是 POSIX 独有的
         preamble = ""
     else:
         preamble = _PY_PREAMBLE.format(
@@ -241,7 +234,7 @@ def run_python_sandboxed(
                     "PATH": "/usr/bin:/bin",
                     "HOME": tmp,
                     "PYTHONHASHSEED": "0",
-                    # No API keys, no cloud credentials, no session paths.
+                    # 不带 API key，不带云凭证，不带 session 路径。
                 },
             )
         except subprocess.TimeoutExpired:
@@ -260,8 +253,8 @@ def run_python_sandboxed(
         if out:
             parts.append(out)
         if err:
-            # Tracebacks are the most useful thing a model can see here: it will
-            # usually fix its own code on the next step given the exception.
+            # traceback 是模型在这里能看到的最有用的东西：给它异常信息，
+            # 下一步它通常就自己把代码改对了。
             parts.append(f"[stderr]\n{err[:4000]}")
         if proc.returncode != 0 and not err:
             parts.append(f"[exited with code {proc.returncode}]")
@@ -273,21 +266,20 @@ def run_python_sandboxed(
 
 
 # --------------------------------------------------------------------------- #
-# registry construction
+# 构造注册表
 # --------------------------------------------------------------------------- #
 
 
 def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
-    """Wire up the standard tool set against a sandbox config.
+    """按一份沙箱配置把标准工具集接起来。
 
-    Tools are closures over `cfg` rather than module-level functions reading a
-    global, so two registries with different roots can coexist in one process —
-    which is exactly what the test suite and the eval harness need.
+    这些工具是对 `cfg` 的闭包，而不是读全局变量的模块级函数，所以两个根目录不同
+    的注册表可以在同一个进程里共存——而这正是测试套件和 eval harness 需要的。
     """
     cfg = cfg or SandboxConfig(root=Path.cwd())
     reg = ToolRegistry()
 
-    # -- arithmetic ---------------------------------------------------------- #
+    # -- 算术 --------------------------------------------------------------- #
 
     @reg.tool(tags=["compute"])
     def calculator(expression: str) -> str:
@@ -304,7 +296,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
         """
         return format_number(safe_eval(expression))
 
-    # -- time ---------------------------------------------------------------- #
+    # -- 时间 --------------------------------------------------------------- #
 
     @reg.tool(tags=["context"])
     def now(timezone_name: str = "UTC") -> str:
@@ -319,7 +311,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
             from zoneinfo import ZoneInfo
 
             tz: Any = ZoneInfo(timezone_name)
-        except Exception:  # noqa: BLE001 - unknown zone, missing tzdata
+        except Exception:  # noqa: BLE001 - 时区名不认识、或者缺 tzdata
             tz = timezone.utc
             timezone_name = "UTC (requested zone unavailable)"
         stamp = datetime.now(tz)
@@ -328,7 +320,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
             f"({stamp.strftime('%A')}, week {stamp.isocalendar().week})"
         )
 
-    # -- filesystem ---------------------------------------------------------- #
+    # -- 文件系统 ----------------------------------------------------------- #
 
     if cfg.root is not None:
 
@@ -349,7 +341,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
             root = cfg.require_root().resolve()
             entries: list[str] = []
             for item in sorted(target.glob(pattern))[:200]:
-                # Skip noise that wastes context and is never the answer.
+                # 跳过那些既浪费上下文、又永远不会是答案的噪音。
                 if any(
                     part in (".git", "__pycache__", "node_modules", ".venv")
                     for part in item.parts
@@ -409,10 +401,10 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
                     raise ToolError(f"content exceeds {cfg.max_write_bytes} bytes")
                 target = resolve_in_sandbox(cfg, path)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                # Checked before the write, because afterwards everything exists.
-                # The distinction matters: this string is the observation the
-                # model reasons from, and reporting "overwrite" for a brand new
-                # file leads it to tell the user it replaced something it did not.
+                # 在写之前先看，因为写完之后什么都存在了。
+                # 这个区分是有意义的：这条字符串是模型据以推理的观察，把一个
+                # 全新文件报成 "overwrite"，会让它转头告诉用户自己覆盖了一份
+                # 根本不存在的东西。
                 existed = target.exists()
                 try:
                     with open(target, "a" if mode == "append" else "w", encoding="utf-8") as fh:
@@ -426,7 +418,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
                     verb = "overwrote" if existed else "created"
                 return f"{verb} {path} ({len(content)} chars)"
 
-    # -- http ---------------------------------------------------------------- #
+    # -- http --------------------------------------------------------------- #
 
     if cfg.allow_network:
 
@@ -451,7 +443,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
                     headers={"User-Agent": "agentloop/0.1 (+https://github.com)"},
                 ) as client:
                     resp = await client.get(url)
-            except Exception as exc:  # noqa: BLE001 - surfaced to the model
+            except Exception as exc:  # noqa: BLE001 - 呈现给模型
                 raise ToolError(f"request failed: {type(exc).__name__}: {exc}") from None
 
             if resp.status_code >= 400:
@@ -484,7 +476,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
             """
             return await _search(cfg, query, max(1, min(int(limit), 10)))
 
-    # -- code ---------------------------------------------------------------- #
+    # -- 代码 --------------------------------------------------------------- #
 
     if cfg.allow_python:
 
@@ -511,7 +503,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
 
 
 # --------------------------------------------------------------------------- #
-# helpers
+# 辅助函数
 # --------------------------------------------------------------------------- #
 
 _SCRIPT_RE = re.compile(r"<(script|style|noscript)[^>]*>.*?</\1>", re.S | re.I)
@@ -520,11 +512,10 @@ _WS_RE = re.compile(r"\n{3,}")
 
 
 def _html_to_text(html: str) -> str:
-    """Strip HTML without pulling in a parser.
+    """不引入解析器就把 HTML 标签剥掉。
 
-    Not a general-purpose converter — it is a context-budget optimisation. Raw
-    HTML is mostly markup, and markup is tokens the model pays for and cannot
-    use.
+    它不是一个通用转换器——它是一次上下文预算的优化。原始 HTML 大部分是标记，
+    而标记就是模型付了钱又用不上的 token。
     """
     text = _SCRIPT_RE.sub(" ", html)
     text = re.sub(r"<br\s*/?>|</p>|</div>|</li>|</tr>", "\n", text, flags=re.I)
@@ -539,12 +530,11 @@ def _html_to_text(html: str) -> str:
 
 
 async def _search(cfg: SandboxConfig, query: str, limit: int) -> str:
-    """Search via Tavily if a key is present, else DuckDuckGo's HTML endpoint.
+    """有 key 就走 Tavily，否则退到 DuckDuckGo 的 HTML 端点。
 
-    The fallback is what makes the demo work with no signup at all. It is
-    scraping and therefore brittle by nature, so the failure message says so
-    explicitly instead of returning an empty result the model will misread as
-    "nothing exists".
+    这个 fallback 正是这个 demo 完全不用注册任何账号就能跑起来的原因。它本质上是
+    爬网页，所以天生脆。因此失败消息里把这一点明说出来，而不是返回一个空结果——
+    空结果会被模型误读成「这东西不存在」。
     """
     try:
         import httpx
@@ -575,7 +565,7 @@ async def _search(cfg: SandboxConfig, query: str, limit: int) -> str:
                     if answer := data.get("answer"):
                         out.insert(0, f"Summary: {answer}\n")
                     return "\n".join(out)
-        except Exception:  # noqa: BLE001 - fall through to the free backend
+        except Exception:  # noqa: BLE001 - 掉下去走免费后端
             pass
 
     try:
@@ -614,7 +604,7 @@ def _parse_ddg(html: str, limit: int) -> list[str]:
         if len(out) >= limit:
             break
         url = match.group("url") or ""
-        # DDG wraps targets in a redirect with the real URL in uddg=
+        # DDG 会把目标包在一个跳转链接里，真实 URL 放在 uddg= 参数中
         if "uddg=" in url:
             from urllib.parse import parse_qs, unquote
 

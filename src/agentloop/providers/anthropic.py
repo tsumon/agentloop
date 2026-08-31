@@ -1,21 +1,19 @@
-"""Anthropic Messages API provider.
+"""Anthropic Messages API provider。
 
-Kept separate from `openai_compat` because the wire format genuinely differs in
-ways that a shared adapter would only obscure:
+和 `openai_compat` 分开写，是因为报文格式是真的不一样，而且不一样的地方恰好都是
+共享适配器只会掩盖掉的：
 
-* `system` is a **top-level parameter**, not a message. Leaving it in the list
-  is a 400.
-* Content is a **list of typed blocks**, not a string. Tool calls are
-  `tool_use` blocks on the assistant turn; results are `tool_result` blocks on a
-  **user** turn (not a `tool` role).
-* Multiple tool results for one assistant turn must be **coalesced into a single
-  user message**. Sending them as separate messages is the most common way to
-  get a confusing 400 out of this API.
-* Streaming is a typed event protocol (`content_block_delta` with
-  `input_json_delta` for tool arguments) rather than OpenAI's indexed diffs.
+* `system` 是**顶层参数**，不是一条消息。留在消息列表里就是 400。
+* content 是**一组带类型的 block**，不是字符串。工具调用是 assistant 轮次里的
+  `tool_use` block；结果是 **user** 轮次里的 `tool_result` block（不是 `tool`
+  这个 role）。
+* 同一个 assistant 轮次的多条 tool result 必须**合并进一条 user 消息**。分成
+  多条消息发，是从这个 API 拿到一个莫名其妙 400 的最常见方式。
+* streaming 是一套带类型的事件协议（`content_block_delta` 里用
+  `input_json_delta` 传工具参数），而不是 OpenAI 那种按下标发的增量。
 
-Writing this by hand rather than importing the vendor SDK is the point: the loop
-depends on our `Provider` interface, so swapping vendors never touches the loop.
+手写这一层而不是直接 import 厂商 SDK，正是重点所在：循环依赖的是我们自己的
+`Provider` 接口，所以换厂商永远碰不到循环。
 """
 
 from __future__ import annotations
@@ -91,11 +89,11 @@ class AnthropicProvider(Provider):
             await self._client.aclose()
             self._client = None
 
-    # -- wire format --------------------------------------------------------- #
+    # -- 报文格式 ----------------------------------------------------------- #
 
     @staticmethod
     def encode(messages: list[Message]) -> tuple[str, list[dict[str, Any]]]:
-        """Split out the system prompt and build typed content blocks."""
+        """把 system prompt 拆出去，并构造带类型的 content block。"""
         system_parts: list[str] = []
         out: list[dict[str, Any]] = []
 
@@ -110,7 +108,7 @@ class AnthropicProvider(Provider):
                     "tool_use_id": m.tool_call_id,
                     "content": m.content,
                 }
-                # Coalesce consecutive tool results into the trailing user turn.
+                # 把连续的 tool result 合并进末尾那条 user 轮次。
                 if (
                     out
                     and out[-1]["role"] == "user"
@@ -188,7 +186,7 @@ class AnthropicProvider(Provider):
             payload["tools"] = encoded
         return payload
 
-    # -- calls --------------------------------------------------------------- #
+    # -- 调用 --------------------------------------------------------------- #
 
     async def complete(
         self,
@@ -250,7 +248,7 @@ class AnthropicProvider(Provider):
 
         started = now_ms()
         text_parts: list[str] = []
-        # content-block index -> partial tool_use
+        # content block 的下标 -> 半成品的 tool_use
         blocks: dict[int, dict[str, Any]] = {}
         usage = Usage()
         stop_reason = "stop"

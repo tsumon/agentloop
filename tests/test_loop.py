@@ -1,16 +1,15 @@
-"""Agent loop tests.
+"""Agent 循环测试。
 
-The loop is the part of this project with the most ways to be subtly wrong, so
-the tests here are mostly about *invariants* rather than happy paths:
+循环是这个项目里「能悄悄出错的方式」最多的一块，所以这里的测试基本都在测*不变量*，
+而不是 happy path：
 
-* every run ends with exactly one named `StopReason` — never by falling out
-* every assistant tool_call gets exactly one tool result, on every path,
-  including the abort paths (otherwise the history is provider-invalid)
-* a failing tool is an observation, not an exception
-* guards emit events, because a guard that fires invisibly is unusable
+* 每次运行都恰好以一个具名的 `StopReason` 收尾——绝不允许「掉出去」就算完
+* 每个 assistant tool_call 都恰好拿到一条 tool result，**每一条路径都是**，包括
+  中止路径（否则这段历史对 provider 就是非法的）
+* 工具失败是一条观察，不是异常
+* 护栏会发事件，因为一条默默生效的护栏根本没法用
 
-All of it runs against `MockProvider` in script mode: deterministic, offline,
-no credentials.
+全部跑在 script 模式的 `MockProvider` 上：确定性、离线、不需要凭据。
 """
 
 from __future__ import annotations
@@ -28,12 +27,12 @@ from agentloop.types import Event, Message, ToolCall
 
 
 # --------------------------------------------------------------------------- #
-# helpers
+# 辅助函数
 # --------------------------------------------------------------------------- #
 
 
 def collect(events: list[Event]):
-    """Event types in order — what most assertions here care about."""
+    """按顺序取出事件类型——这里大部分断言关心的就是这个。"""
     return [e.type for e in events]
 
 
@@ -42,11 +41,10 @@ def guards_in(events: list[Event]) -> list[str]:
 
 
 def assert_history_valid(messages: list[Message]) -> None:
-    """Every assistant tool_call has exactly one matching tool result.
+    """每个 assistant tool_call 都恰好对应一条 tool result。
 
-    This is the invariant that, when broken, produces a 400 from the provider on
-    the *next* turn — far away from the bug that caused it. Worth asserting
-    explicitly in every loop test.
+    这条不变量一旦破了，provider 会在*下一轮*才返回 400——离真正的原因已经隔了一步，
+    排查起来非常难受。所以值得在每个循环测试里都显式断言一遍。
     """
     expected: list[str] = []
     for m in messages:
@@ -95,7 +93,7 @@ async def test_answer_without_any_tool_call(echo_registry: ToolRegistry) -> None
 
 @pytest.mark.asyncio
 async def test_parallel_tool_calls_in_one_turn(echo_registry: ToolRegistry) -> None:
-    """Models emit several calls per turn; results must come back in call order."""
+    """模型一轮会发出好几个调用；结果必须按调用顺序回来。"""
     provider = MockProvider(
         script=[
             [("echo", {"text": "a"}), ("echo", {"text": "b"}), ("echo", {"text": "c"})],
@@ -110,15 +108,15 @@ async def test_parallel_tool_calls_in_one_turn(echo_registry: ToolRegistry) -> N
 
 @pytest.mark.asyncio
 async def test_parallel_calls_run_concurrently(echo_registry: ToolRegistry) -> None:
-    """Four 100ms sleeps must take ~100ms, not ~400ms."""
+    """四个 100ms 的 sleep 必须 ~100ms 跑完，不是 ~400ms。"""
     reg = ToolRegistry()
 
     @reg.tool
     async def slow(n: int) -> str:
-        """Sleep 100ms.
+        """睡 100ms。
 
         Args:
-            n: Ignored, varies the signature so loop detection stays quiet.
+            n: 用不上，只是让每次调用签名不同，免得触发重复检测。
         """
         await asyncio.sleep(0.1)
         return str(n)
@@ -134,7 +132,7 @@ async def test_parallel_calls_run_concurrently(echo_registry: ToolRegistry) -> N
 
 
 # --------------------------------------------------------------------------- #
-# failing tools are observations, not crashes
+# 工具失败是观察，不是崩溃
 # --------------------------------------------------------------------------- #
 
 
@@ -146,7 +144,7 @@ async def test_tool_exception_becomes_an_observation(echo_registry: ToolRegistry
     assert result.stop_reason == "final_answer"
     assert result.tool_results[0].ok is False
     assert "boom" in result.tool_results[0].error
-    # The model saw the error text and got a chance to recover.
+    # 模型看到了错误文本，于是有机会自己恢复。
     assert result.output == "recovered"
     assert_history_valid(result.messages)
 
@@ -158,7 +156,7 @@ async def test_unknown_tool_becomes_an_observation(echo_registry: ToolRegistry) 
 
     assert result.tool_results[0].ok is False
     assert "unknown tool" in result.tool_results[0].error
-    # The error message lists what *is* available, so the model can self-correct.
+    # 错误消息里列出了*确实存在*的工具，模型可以据此自我纠正。
     assert "echo" in result.tool_results[0].error
     assert_history_valid(result.messages)
 
@@ -173,16 +171,15 @@ async def test_bad_arguments_become_an_observation(echo_registry: ToolRegistry) 
 
 
 # --------------------------------------------------------------------------- #
-# stop reasons
+# 停止原因
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.asyncio
 async def test_max_steps_stops_the_run(echo_registry: ToolRegistry) -> None:
-    """A model that never stops calling tools must be stopped by the budget."""
+    """一个永远不停调工具的模型，必须由预算叫停。"""
     provider = MockProvider(
-        # Distinct arguments each turn, so loop detection does *not* fire and we
-        # are genuinely testing the step budget.
+        # 每一轮参数都不同，这样重复检测*不会*触发，测的才真的是步数预算。
         script=[[("echo", {"text": str(i)})] for i in range(20)]
     )
     agent = Agent(provider, echo_registry, AgentConfig(max_steps=4, stream=False))
@@ -212,9 +209,9 @@ async def test_loop_detection_aborts_repeated_identical_calls(
 
     assert result.stop_reason == "loop_detected"
     assert "loop_detected" in guards_in(events)
-    # The nudge fires before the abort, giving the model a chance to change course.
+    # 提示在中止之前就发出去，给模型一次换路子的机会。
     assert "repeat_nudge" in guards_in(events)
-    # Critical: even on the abort path the history stays provider-valid.
+    # 关键：哪怕走的是中止路径，历史对 provider 依然合法。
     assert_history_valid(result.messages)
 
 
@@ -239,10 +236,10 @@ async def test_wall_clock_timeout_stops_the_run(echo_registry: ToolRegistry) -> 
 
     @reg.tool(timeout=5.0)
     async def slow(n: int) -> str:
-        """Sleep 120ms.
+        """睡 120ms。
 
         Args:
-            n: Varies so loop detection stays quiet.
+            n: 变着值传，免得触发重复检测。
         """
         await asyncio.sleep(0.12)
         return str(n)
@@ -262,7 +259,7 @@ async def test_wall_clock_timeout_stops_the_run(echo_registry: ToolRegistry) -> 
 
 @pytest.mark.asyncio
 async def test_provider_error_ends_the_run_as_error(echo_registry: ToolRegistry) -> None:
-    """Non-retryable failures surface as stop_reason=error, not an exception."""
+    """不可重试的失败以 stop_reason=error 呈现，而不是抛异常出来。"""
     provider = MockProvider(
         fail_times=99,
         fail_with=ProviderUnavailable,
@@ -282,7 +279,7 @@ async def test_provider_error_ends_the_run_as_error(echo_registry: ToolRegistry)
 
 @pytest.mark.asyncio
 async def test_every_run_has_a_named_stop_reason(echo_registry: ToolRegistry) -> None:
-    """No run may end without one of the six declared reasons."""
+    """任何一次运行，都必须以声明过的那六种原因之一收尾。"""
     valid = {
         "final_answer",
         "max_steps",
@@ -307,7 +304,7 @@ async def test_every_run_has_a_named_stop_reason(echo_registry: ToolRegistry) ->
 
 
 # --------------------------------------------------------------------------- #
-# retry
+# 重试
 # --------------------------------------------------------------------------- #
 
 
@@ -315,7 +312,7 @@ async def test_every_run_has_a_named_stop_reason(echo_registry: ToolRegistry) ->
 async def test_transient_failures_are_retried_and_recorded(
     echo_registry: ToolRegistry,
 ) -> None:
-    """Two 429s then success: the run completes and the backoff is visible."""
+    """两次 429 之后成功：运行照样跑完，而且退避过程在追踪里看得见。"""
     provider = MockProvider(
         script=["recovered after retries"],
         fail_times=2,
@@ -333,7 +330,7 @@ async def test_transient_failures_are_retried_and_recorded(
 
     assert result.stop_reason == "final_answer"
     assert result.output == "recovered after retries"
-    # Retries must appear in the trace: silent retries are undebuggable.
+    # 重试必须出现在追踪里：悄悄重试等于没法调试。
     assert guards_in(events).count("retry") == 2
 
 
@@ -353,12 +350,12 @@ async def test_non_retryable_error_is_not_retried(echo_registry: ToolRegistry) -
     result = await agent.run("bad key")
 
     assert result.stop_reason == "error"
-    # A wrong API key does not get better by asking again.
+    # API key 写错了，再问一遍也不会变对。
     assert guards_in(events).count("retry") == 0
 
 
 # --------------------------------------------------------------------------- #
-# approval gating
+# 审批门控
 # --------------------------------------------------------------------------- #
 
 
@@ -378,7 +375,7 @@ async def test_dangerous_tool_denied_without_approval(echo_registry: ToolRegistr
     assert result.tool_results[0].ok is False
     assert "denied" in result.tool_results[0].error
     assert "denied" in guards_in(events)
-    # The denial is an observation, so the model can propose something else.
+    # 拒绝也是一条观察，所以模型可以另提一个方案。
     assert result.output == "did not wipe"
     assert_history_valid(result.messages)
 
@@ -404,7 +401,7 @@ async def test_dangerous_tool_runs_when_approved(echo_registry: ToolRegistry) ->
 
 @pytest.mark.asyncio
 async def test_safe_tool_not_gated_in_dangerous_mode(echo_registry: ToolRegistry) -> None:
-    """`approval_mode="dangerous"` must not prompt for read-only tools."""
+    """`approval_mode="dangerous"` 不该为只读工具弹审批。"""
     provider = MockProvider(script=[[("echo", {"text": "safe"})], "fine"])
     calls: list[str] = []
 
@@ -456,7 +453,7 @@ async def test_approval_mode_never_ignores_dangerous_flag(
 
 
 # --------------------------------------------------------------------------- #
-# events
+# 事件
 # --------------------------------------------------------------------------- #
 
 
@@ -473,7 +470,7 @@ async def test_event_sequence_is_well_formed(echo_registry: ToolRegistry) -> Non
     assert types[-1] == "run_end"
     assert types.count("step_start") == types.count("step_end")
     assert types.count("tool_start") == types.count("tool_end")
-    # Every event carries the run id, so a shared log can be de-interleaved.
+    # 每个事件都带 run id，这样混在一起的日志能重新拆开。
     assert len({e.run_id for e in events}) == 1
 
 
@@ -494,7 +491,7 @@ async def test_streaming_emits_deltas(echo_registry: ToolRegistry) -> None:
 
 @pytest.mark.asyncio
 async def test_broken_event_sink_does_not_kill_the_run(echo_registry: ToolRegistry) -> None:
-    """Observability is not allowed to take down the thing being observed."""
+    """可观测性不许把被观测的东西搞挂。"""
 
     def bad_sink(event: Event) -> None:
         raise RuntimeError("sink is broken")
@@ -526,7 +523,7 @@ async def test_multiple_sinks_all_receive_events(echo_registry: ToolRegistry) ->
 
 
 # --------------------------------------------------------------------------- #
-# streaming façade
+# 流式外观
 # --------------------------------------------------------------------------- #
 
 
@@ -543,14 +540,12 @@ async def test_run_stream_yields_events_then_finishes(echo_registry: ToolRegistr
 
 @pytest.mark.asyncio
 async def test_run_stream_reports_crashes_as_events(echo_registry: ToolRegistry) -> None:
-    """An unexpected crash surfaces as a fatal error event, not as a raise.
+    """意外崩溃要以一条 fatal error 事件呈现，而不是往外抛。
 
-    `Agent.run` deliberately never propagates: a web server should not return 500
-    because a provider misbehaved. The contract the UI depends on is that the
-    stream still terminates with `run_end`, and that the failure is visible as a
-    fatal `error` event carrying the exception text. This test pins that down —
-    an unterminated stream would hang a client forever, which is the real bug
-    worth guarding against here.
+    `Agent.run` **故意**永不向外传播异常：Web 服务不该因为 provider 抽风就返回 500。
+    界面依赖的契约是——流照样以 `run_end` 收尾，并且这次失败以一条带着异常文本的
+    fatal `error` 事件暴露出来。这个测试把这一点钉死：**一条不收尾的流会让客户端
+    永远挂在那儿**，那才是这里真正值得防的 bug。
     """
 
     class Exploding(MockProvider):
@@ -575,11 +570,10 @@ async def test_run_stream_reports_crashes_as_events(echo_registry: ToolRegistry)
 
 @pytest.mark.asyncio
 async def test_run_stream_propagates_sink_bridge_failures(echo_registry: ToolRegistry) -> None:
-    """If the bridge itself breaks, the iterator must raise rather than hang.
+    """如果坏的是桥本身，迭代器必须抛出来，而不是挂住。
 
-    Distinct from the case above: a crash *inside* the run is data, but a crash in
-    the plumbing that carries events out is a bug in agentloop, and silently
-    returning a short stream would hide it.
+    这跟上面那种情况要分清楚：运行*内部*的崩溃是数据；但把事件送出去的这套管道
+    自己崩了，那是 agentloop 的 bug，这时候静悄悄返回一条短流只会把它藏起来。
     """
     agent = Agent(MockProvider(script=["ok"]), echo_registry, AgentConfig(stream=False))
 
@@ -593,7 +587,7 @@ async def test_run_stream_propagates_sink_bridge_failures(echo_registry: ToolReg
 
 
 # --------------------------------------------------------------------------- #
-# history & continuation
+# 历史与续跑
 # --------------------------------------------------------------------------- #
 
 
@@ -617,7 +611,7 @@ async def test_supplied_history_is_preserved(echo_registry: ToolRegistry) -> Non
 
     result = await agent.run("follow-up", history=history)
 
-    # Our own system prompt must not be added on top of the caller's.
+    # 不能在调用方自己的 system prompt 之上再叠一条我们的。
     assert sum(1 for m in result.messages if m.role == "system") == 1
     assert result.messages[0].content == "custom system prompt"
     assert any(m.content == "earlier question" for m in result.messages)
@@ -636,7 +630,7 @@ async def test_run_id_is_stable_and_propagated(echo_registry: ToolRegistry) -> N
 
 
 # --------------------------------------------------------------------------- #
-# usage accounting
+# 用量记账
 # --------------------------------------------------------------------------- #
 
 

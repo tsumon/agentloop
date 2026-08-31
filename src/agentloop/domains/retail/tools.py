@@ -1,24 +1,22 @@
-"""After-sales tools: the ones a support agent would actually be given.
+"""售后工具：真会交到一个客服 Agent 手上的那一套。
 
-The interesting design question in a domain tool pack is not "what can the agent
-do" but "what must it be unable to do by accident". Three answers show up here:
+领域工具包里真正值得琢磨的设计问题不是「Agent 能做什么」，而是「什么事必须让它
+没办法误伤」。这里有三个答案：
 
-* **Exactly one tool moves money.** `issue_refund` is the only `dangerous=True`
-  tool in the pack. Everything else reads. That keeps approval prompts rare
-  enough that a human still reads them.
+* **有且只有一个工具会动钱。** `issue_refund` 是整个包里唯一 `dangerous=True` 的
+  工具，其余全是读。这样审批提示才稀少到人还愿意读一眼。
 
-* **`issue_refund` re-prices server-side and ignores the model's arithmetic.**
-  The model passes an amount, but it is treated as a *claim to check*, not an
-  instruction to execute. If it disagrees with the recomputed quote the call is
-  rejected with both numbers. A refund agent that pays out whatever the model
-  says is one hallucinated decimal point away from a very bad afternoon.
+* **`issue_refund` 在服务端重新算一遍，不信模型的算术。** 模型确实会传一个金额
+  过来，但那被当成**一个待核对的声明**，不是一条待执行的指令。和重算出来的报价对
+  不上，这次调用就被拒掉，并且把两个数都告诉它。一个模型说多少就打多少的退款
+  Agent，离一个很难受的下午只差一个飘掉的小数点。
 
-* **Refunds are idempotent.** A retried tool call — the loop's own retry, a
-  double-submitted approval, a model that repeats itself — must not pay twice.
-  Callers pass an idempotency key; a repeat returns the original receipt.
+* **退款是幂等的。** 一次被重试的工具调用——循环自己的重试、被重复提交的审批、
+  自己复读的模型——都不能打两次款。调用方要传一个幂等键；重复的请求返回的是原来
+  那张凭证。
 
-The store is per-registry rather than module-global so two agents in one process
-cannot refund out of each other's ledger.
+store 挂在 registry 上而不是模块全局，这样同一个进程里的两个 Agent 不会从对方的
+账本上退钱。
 """
 
 from __future__ import annotations
@@ -43,26 +41,25 @@ from .data import (
 from .refunds import RefundError, order_total_cents, quote_refund
 
 # --------------------------------------------------------------------------- #
-# store
+# 订单存储
 # --------------------------------------------------------------------------- #
 
 
 @dataclass
 class RetailStore:
-    """In-memory order book for one agent session.
+    """一次 Agent 会话用的内存订单簿。
 
-    A real deployment swaps this for the order service; the tool signatures do
-    not change, which is the point of keeping the data access behind a small
-    object rather than reaching into module state from inside the tools.
+    真上线的时候把它换成订单服务就行，工具签名一个都不用改——把数据访问收在一个小
+    对象后面、而不是让工具直接摸模块状态，图的就是这个。
     """
 
     orders: dict[str, dict[str, Any]] = field(default_factory=fresh_orders)
     tickets: list[dict[str, Any]] = field(default_factory=list)
     messages: list[dict[str, Any]] = field(default_factory=list)
-    #: Injected so eval runs are not a function of today's date.
+    #: 注入进来的，这样评测结果就不取决于今天是几号。
     now: Optional[datetime] = None
 
-    #: refund receipts keyed by idempotency key
+    #: 退款凭证，按幂等键索引
     _receipts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def clock(self) -> datetime:
@@ -79,7 +76,7 @@ class RetailStore:
 
 
 # --------------------------------------------------------------------------- #
-# rendering
+# 渲染
 # --------------------------------------------------------------------------- #
 
 
@@ -93,10 +90,9 @@ def _render_order(order: dict[str, Any]) -> str:
         "  items:",
     ]
     for i in order["items"]:
-        # Aliases are rendered so the model can map a customer's own words —
-        # "键盘", "the keyboard" — onto a SKU without a second lookup. They are
-        # part of the observation for the same reason the prices are: the model
-        # should not have to already know them.
+        # 把别名也渲染出来，让模型能直接把客户自己的说法——「键盘」、"the keyboard"
+        # ——映射到 SKU 上，不用再查一次。别名之所以属于观察内容，理由和价格一样：
+        # 不该指望模型本来就知道。
         alias = "|".join(i.get("aliases") or [])
         lines.append(
             f"    {i['sku']}  {i['name']}"
@@ -120,7 +116,7 @@ def _render_order(order: dict[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# registry
+# 注册表
 # --------------------------------------------------------------------------- #
 
 
@@ -130,21 +126,20 @@ def build_retail_registry(
     registry: Optional[ToolRegistry] = None,
     max_auto_refund_cents: int = 50_000,
 ) -> tuple[ToolRegistry, RetailStore]:
-    """Build the after-sales tool pack.
+    """构建售后工具包。
 
     Args:
-        store: order book to operate on. A fresh one is created if omitted.
-        registry: add to an existing registry instead of a new one, so the
-            generic tools (calculator, now) can sit alongside these.
-        max_auto_refund_cents: hard ceiling this agent may ever pay out. Distinct
-            from approval: approval asks a human, this refuses outright. Both
-            exist because "a human clicked yes" is not a control you want as the
-            only thing between a model and an unbounded payout.
+        store: 要操作的订单簿。不传就新建一个。
+        registry: 加到一个已有的 registry 上而不是新建，这样通用工具
+            （calculator、now）能和这些工具并排放着。
+        max_auto_refund_cents: 这个 Agent 打款金额的硬上限。和审批不是一回事：
+            审批是去问人，这个是直接拒绝。两者都要有，因为「有个人点了同意」这种
+            控制手段，你不会想让它成为模型和一笔无上限打款之间唯一的闸门。
     """
     reg = registry or ToolRegistry()
     st = store or RetailStore()
 
-    # -- lookup ------------------------------------------------------------- #
+    # -- 查询 --------------------------------------------------------------- #
 
     @reg.tool(tags=["retail"])
     def get_order(order_id: str) -> str:
@@ -236,10 +231,10 @@ def build_retail_registry(
         s = SHIPMENTS[key]
         return f"{key} via {s['carrier']}: {s['status']}\n  last event: {s['last_event']}"
 
-    # -- quoting ------------------------------------------------------------ #
+    # -- 报价 --------------------------------------------------------------- #
 
-    # Named explicitly because the Python identifier has to differ from the
-    # `quote_refund` helper imported from `refunds`; the model sees the clean name.
+    # 这里显式指定 name，因为 Python 标识符必须和从 `refunds` 导入的 `quote_refund`
+    # 区分开；而模型看到的仍然是那个干净的名字。
     @reg.tool(name="quote_refund", tags=["retail"])
     def quote_refund_tool(order_id: str, skus: str, reason: str, quantities: str = "") -> str:
         """Price a proposed return exactly: coupon proration, restocking fees,
@@ -283,7 +278,7 @@ def build_retail_registry(
 
         return q.render()
 
-    # -- the one dangerous tool --------------------------------------------- #
+    # -- 唯一那个危险工具 --------------------------------------------------- #
 
     @reg.tool(dangerous=True, tags=["retail", "money"])
     def issue_refund(
@@ -352,7 +347,7 @@ def build_retail_registry(
                 + "\n".join(f"  - {b}" for b in q.blockers)
             )
 
-        # The check that makes the model's arithmetic non-load-bearing.
+        # 就是这一步，让模型的算术不再承重。
         if claimed != q.total_cents:
             raise ToolError(
                 f"amount mismatch: you asked to refund {format_cny(claimed)} but the "
@@ -413,13 +408,12 @@ def build_retail_registry(
 def build_support_agent_registry(
     store: Optional[RetailStore] = None, **kwargs: Any
 ) -> tuple[ToolRegistry, RetailStore]:
-    """The retail pack plus the generic tools a support agent still needs.
+    """零售工具包，外加一个客服 Agent 仍然需要的那几个通用工具。
 
-    `calculator` is included on purpose even though `quote_refund` does the
-    money arithmetic: customers ask incidental questions ("how much per item if
-    I split this three ways") and without it the model does mental arithmetic
-    and gets it wrong. `now` is included because return windows are relative to
-    today and the model's idea of today is whenever its training data stopped.
+    `calculator` 是**故意**放进来的，哪怕算钱的活是 `quote_refund` 干的：客户会问
+    一些顺带的问题（「这个分三份一份多少」），没有计算器模型就会心算，然后算错。
+    `now` 要加是因为退货窗口是相对今天算的，而模型心目中的「今天」停在它训练数据
+    结束的那一天。
     """
     from ...tools.builtins import SandboxConfig, build_default_registry
 

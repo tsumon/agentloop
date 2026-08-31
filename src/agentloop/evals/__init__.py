@@ -1,8 +1,7 @@
-"""Evaluation: does a change to the prompt, the loop, or the model make it better?
+"""评测：改了 prompt、改了循环、换了模型，到底有没有变好？
 
-Importable as a library (`run_suite`) and runnable from the CLI
-(`agentloop eval`). Both paths share the same graders, so a number quoted from
-CI and a number from a laptop mean the same thing.
+既能当库用（`run_suite`），也能从 CLI 跑（`agentloop eval`）。两条路走的是同一套
+评分器，所以 CI 里报出来的数字和笔记本上跑出来的数字是同一个意思。
 """
 
 from __future__ import annotations

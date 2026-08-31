@@ -1,12 +1,11 @@
-"""Tests for schema generation, argument coercion, and execution.
+"""schema 生成、参数转换、执行的测试。
 
-Two invariants are load-bearing for the whole system:
+有两条不变量撑着整个系统：
 
-1. Schemas are derived from signatures, so they cannot drift from the code.
-2. `ToolRegistry.execute()` never raises — every failure becomes a `ToolResult`
-   the loop can append as an observation. If it raised, the message history
-   would end up with an assistant tool_call that has no matching tool result,
-   which every provider rejects.
+1. schema 从函数签名推导出来，所以不可能和代码漂移。
+2. `ToolRegistry.execute()` 永不抛异常——每一种失败都变成一个 `ToolResult`，循环
+   可以把它当作观察追加进去。它一旦抛了，消息历史里就会留下一个没有对应 tool
+   result 的 assistant tool_call，而这是所有 provider 都会拒的。
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from agentloop.types import ToolCall
 
 
 # --------------------------------------------------------------------------- #
-# schema generation
+# schema 生成
 # --------------------------------------------------------------------------- #
 
 
@@ -49,19 +48,20 @@ def test_literal_becomes_enum() -> None:
 
 
 def test_unknown_annotation_is_loose_not_fatal() -> None:
-    """An exotic annotation should degrade to a permissive schema.
+    """冷僻的类型标注应该退化成一个宽松的 schema。
 
-    Raising here would mean one unusual tool signature takes down the whole
-    registry at import time.
+    这里要是抛异常，就等于一个写法特别的工具签名，能在 import 阶段把整个注册表
+    一起带走。
     """
 
     class Custom:
         pass
 
-    json_schema_for(Custom)  # must not raise
+    json_schema_for(Custom)  # 不能抛异常
 
 
 def test_schema_derived_from_signature() -> None:
+    # 下面这段 docstring 的原文会被本测试逐字断言，所以保持英文别动。
     def search(query: str, limit: int = 5, exact: bool = False) -> str:
         """Search things.
 
@@ -78,16 +78,15 @@ def test_schema_derived_from_signature() -> None:
     assert schema["name"] == "search"
     assert schema["description"].startswith("Search things")
     assert set(props) == {"query", "limit", "exact"}
-    # Only the parameter without a default is required.
+    # 只有没有默认值的参数才算必填。
     assert schema["parameters"]["required"] == ["query"]
-    # Google-style Args: docs become parameter descriptions — the highest-leverage
-    # prompt text in a schema.
+    # Google 风格的 Args: 块会变成参数描述——schema 里杠杆率最高的一段 prompt 文本。
     assert props["query"]["description"] == "What to look for."
     assert props["limit"]["description"] == "How many results."
 
 
 # --------------------------------------------------------------------------- #
-# argument coercion
+# 参数类型转换
 # --------------------------------------------------------------------------- #
 
 
@@ -99,10 +98,10 @@ def _numeric_tool():
 
 
 def test_coerces_stringified_numbers() -> None:
-    """Models emit "5" for an integer constantly.
+    """模型给整数字段传 "5" 是家常便饭。
 
-    Rejecting it is technically correct and practically useless: it burns a turn
-    to teach the model something the schema already said.
+    拒绝它技术上正确，实际上毫无用处：白白烧掉一轮，去教模型一件 schema 里早就
+    写明白了的事。
     """
     tool = _numeric_tool()
     args = tool.validate({"a": "5", "b": "2.5"})
@@ -119,7 +118,7 @@ def test_coerces_boolean_strings() -> None:
 
 
 def test_drops_unknown_keys() -> None:
-    """Hallucinated extra parameters shouldn't fail an otherwise valid call."""
+    """幻觉出来的多余参数，不该让一次本来合法的调用失败。"""
     tool = _numeric_tool()
     assert tool.validate({"a": 1, "b": 2, "nonsense": "x"}) == {"a": 1, "b": 2.0}
 
@@ -131,8 +130,8 @@ def test_missing_required_argument_is_rejected() -> None:
 
 
 def test_rejects_unparseable_arguments() -> None:
-    """`__raw__` is what the provider layer stores when tool-call JSON is
-    malformed; the validator turns it into a message the model can act on."""
+    """工具调用的 JSON 坏掉时，provider 层就把原文塞进 `__raw__`；校验器把它变成
+    一条模型能据此行动的消息。"""
     tool = _numeric_tool()
     with pytest.raises(ToolError):
         tool.validate({"__raw__": '{"a": 1, "b":'})
@@ -149,7 +148,7 @@ def test_enum_violation_is_rejected() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# execution
+# 执行
 # --------------------------------------------------------------------------- #
 
 
@@ -158,7 +157,7 @@ def test_execute_never_raises_on_unknown_tool() -> None:
     result = asyncio.run(reg.execute(ToolCall(name="nope", arguments={})))
     assert result.ok is False
     assert "unknown tool" in result.error
-    # The observation still carries the call_id, so history stays valid.
+    # 这条观察仍然带着 call_id，所以历史保持合法。
     assert result.call_id
 
 
@@ -167,7 +166,7 @@ def test_execute_never_raises_on_tool_exception() -> None:
 
     @reg.tool
     def boom() -> str:
-        """Always fails."""
+        """必定失败。"""
         raise RuntimeError("kaboom")
 
     result = asyncio.run(reg.execute(ToolCall(name="boom", arguments={})))
@@ -180,7 +179,7 @@ def test_execute_never_raises_on_bad_arguments() -> None:
 
     @reg.tool
     def needs_int(n: int) -> str:
-        """Doubles n."""
+        """把 n 翻倍。"""
         return str(n * 2)
 
     result = asyncio.run(reg.execute(ToolCall(name="needs_int", arguments={})))
@@ -192,7 +191,7 @@ def test_sync_tool_runs_without_blocking() -> None:
 
     @reg.tool
     def slow() -> str:
-        """Blocking work."""
+        """会阻塞的活儿。"""
         import time
 
         time.sleep(0.05)
@@ -202,8 +201,8 @@ def test_sync_tool_runs_without_blocking() -> None:
         import time
 
         t0 = time.perf_counter()
-        # Two blocking tools in parallel should take ~50ms, not ~100ms: sync
-        # functions are offloaded to a thread so one call can't stall the loop.
+        # 两个阻塞工具并行，应该是 ~50ms，不是 ~100ms：同步函数会被卸载到线程里，
+        # 所以一次调用卡不住事件循环。
         results = await reg.execute_many(
             [ToolCall(name="slow", arguments={}), ToolCall(name="slow", arguments={})]
         )
@@ -219,7 +218,7 @@ def test_tool_timeout_becomes_an_observation() -> None:
 
     @reg.tool(timeout=0.05)
     async def hangs() -> str:
-        """Never returns in time."""
+        """永远不会按时返回。"""
         await asyncio.sleep(5)
         return "never"
 
@@ -233,14 +232,13 @@ def test_output_is_truncated_with_a_marker() -> None:
 
     @reg.tool(max_output=100)
     def chatty() -> str:
-        """Returns too much."""
+        """返回太多东西。"""
         return "x" * 5000
 
     result = asyncio.run(reg.execute(ToolCall(name="chatty", arguments={})))
     assert result.ok is True
     assert len(result.content) < 300
-    # The model must be told output was cut, or it will reason over a partial
-    # result as if it were complete.
+    # 必须告诉模型输出被截断了，否则它会把半截结果当成完整的来推理。
     assert "truncated" in result.content
 
 
@@ -249,7 +247,7 @@ def test_execute_many_preserves_order() -> None:
 
     @reg.tool
     async def echo(value: str, delay: float = 0.0) -> str:
-        """Echoes value after delay."""
+        """延迟 delay 之后回显 value。"""
         await asyncio.sleep(delay)
         return value
 
@@ -258,7 +256,7 @@ def test_execute_many_preserves_order() -> None:
         ToolCall(name="echo", arguments={"value": "second", "delay": 0.0}),
     ]
     results = asyncio.run(reg.execute_many(calls))
-    # "second" finishes first but must still come second.
+    # "second" 先跑完，但它必须还是排在第二个。
     assert [r.content for r in results] == ["first", "second"]
 
 
@@ -267,7 +265,7 @@ def test_execute_many_empty() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# registry bookkeeping
+# 注册表的账本
 # --------------------------------------------------------------------------- #
 
 
@@ -276,7 +274,7 @@ def test_dangerous_flag_is_recorded() -> None:
 
     @reg.tool(dangerous=True)
     def destroy() -> str:
-        """Has side effects."""
+        """有副作用。"""
         return "ok"
 
     assert reg.get("destroy").dangerous is True
@@ -284,34 +282,33 @@ def test_dangerous_flag_is_recorded() -> None:
 
 
 def test_risk_distinguishes_writing_from_merely_reading() -> None:
-    """`dangerous` gates approval; `reads_external` only annotates.
+    """`dangerous` 触发审批门控；`reads_external` 只做标注。
 
-    These are different questions — "can this be undone" versus "does this leave
-    the machine" — and collapsing them makes approval mode useless in practice,
-    because a prompt on every read trains the human to approve without reading.
+    这是两个不同的问题——「这事能不能撤销」和「这事会不会离开本机」——把它们合成
+    一个，审批模式在实践中就废了：**每次只读都弹一下，会把人训练成不看就点同意。**
     """
     reg = ToolRegistry()
 
     @reg.tool(dangerous=True)
     def overwrite() -> str:
-        """Writes."""
+        """会写。"""
         return ""
 
     @reg.tool(reads_external=True)
     def fetch() -> str:
-        """Reads, remotely."""
+        """会读，但是读远端。"""
         return ""
 
     @reg.tool
     def add() -> str:
-        """Pure."""
+        """纯函数。"""
         return ""
 
     assert reg.get("overwrite").risk == "write"
     assert reg.get("fetch").risk == "read"
     assert reg.get("add").risk == "pure"
 
-    # The one that actually matters: a read-only tool must never be gated.
+    # 真正要紧的一条：只读工具绝不允许被门控。
     assert reg.get("fetch").dangerous is False
     assert reg.get("add").dangerous is False
 
@@ -321,14 +318,14 @@ def test_subset_narrows_the_toolset() -> None:
 
     @reg.tool
     def a() -> str:
-        """A."""
+        """A。"""
         return "a"
 
     @reg.tool
     def b() -> str:
-        """B."""
+        """B。"""
         return "b"
 
     narrow = reg.subset(["a"])
     assert narrow.names() == ["a"]
-    assert len(reg) == 2  # original untouched
+    assert len(reg) == 2  # 原注册表不受影响

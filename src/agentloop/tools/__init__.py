@@ -1,4 +1,4 @@
-"""Tool layer: schema generation, validation, execution, and the built-in set."""
+"""工具层：schema 生成、参数校验、执行，以及内置工具集。"""
 
 from .builtins import (
     SandboxConfig,

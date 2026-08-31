@@ -1,19 +1,19 @@
-"""Deterministic provider — no network, no API key.
+"""确定性 provider——不联网，不用 API key。
 
-This exists for three reasons, in order of how much they matter:
+它存在有三个理由，按重要性排：
 
-1. **The demo runs for anyone who clones the repo.** No key, no signup.
-2. **Tests are deterministic.** Agent-loop bugs (double tool calls, dropped
-   tool_call_id, guard off-by-one) are control-flow bugs. Asserting on them
-   against a live model is flaky and slow; against a script it is neither.
-3. **It documents the contract.** Anything the mock can express is something a
-   real provider must be able to express.
+1. **任何人 clone 完就能跑起 demo。** 不用 key，不用注册。
+2. **测试是确定性的。** Agent 循环的 bug（重复的工具调用、丢掉的 tool_call_id、
+   护栏差一）都是控制流 bug。对着一个活的模型去断言它们，又飘又慢；对着脚本
+   断言，两样毛病都没有。
+3. **它把契约写成了文档。** mock 能表达出来的每一件事，真实 provider 都必须
+   也能表达。
 
-Two modes:
+两种模式：
 
-* `script=[...]` — replay an explicit list of turns. Used by tests.
-* default heuristic — inspect the last user message and pick a plausible
-  tool call. Used by the zero-config demo.
+* `script=[...]`——回放一串显式给定的回合。测试用这个。
+* 默认启发式——看最后一条 user 消息，挑一个说得过去的工具调用。零配置 demo
+  用这个。
 """
 
 from __future__ import annotations
@@ -26,33 +26,31 @@ from typing import Any, AsyncIterator, Callable, Sequence
 from ..types import Delta, LLMResponse, Message, ToolCall, Usage
 from .base import ModelInfo, Provider, count_message_tokens
 
-# A scripted turn is either a plain string (final answer) or a list of
-# (tool_name, arguments) pairs to request in parallel.
+# 一个脚本化的回合，要么是一个纯字符串（最终答案），要么是一串
+# (tool_name, arguments) 对，表示要并行发起的调用。
 ScriptTurn = str | Sequence[tuple[str, dict[str, Any]]] | Callable[[list[Message]], Any]
 
 
-#: `12.5% of 3,200` — the phrasing people actually use, which contains no
-#: operator the calculator understands until it is rewritten.
+#: `12.5% of 3,200`——人真正会用的说法，在被改写之前，它里面没有任何一个
+#: calculator 认识的运算符。
 _PERCENT_OF = re.compile(
     r"([-+]?\d[\d,]*\.?\d*)\s*(?:%|percent|per\s?cent)\s+(?:of|off)\s+([-+]?\d[\d,]*\.?\d*)",
     re.I,
 )
 
-#: A bare expression: two numbers joined by an operator, possibly parenthesised.
-#: Requires an operator *between digits* so that "step 3" or "GPT-4" do not
-#: register as arithmetic.
+#: 裸表达式：两个数字被一个运算符连起来，可能带括号。要求运算符必须*夹在数字
+#: 之间*，这样 "step 3" 或者 "GPT-4" 才不会被当成算术。
 _EXPRESSION = re.compile(
     r"[-+(]?\s*\d[\d,\s]*\.?\d*\s*(?:[-+*/^×÷]|\*\*)\s*[-+(]?\s*\d[^a-zA-Z]*"
 )
 
 
 def _as_arithmetic(text: str) -> str | None:
-    """Extract something `calculator` can evaluate, or None.
+    """抽出一段 `calculator` 能求值的东西，抽不到就返回 None。
 
-    Returns an expression rather than a bool because the percentage form has to
-    be *rewritten*, not just detected: `safe_eval` has no `%`-as-percent
-    operator (`%` is modulo there), so passing the user's phrasing through
-    verbatim would compute something confidently wrong.
+    返回表达式而不是 bool，是因为百分比那种写法必须被*改写*，而不只是被识别
+    出来：`safe_eval` 里没有「`%` 当百分号」这个运算符（那里的 `%` 是取模），
+    所以把用户的原话原样传下去，会算出一个错得理直气壮的结果。
     """
     if m := _PERCENT_OF.search(text):
         pct = m.group(1).replace(",", "")
@@ -61,21 +59,20 @@ def _as_arithmetic(text: str) -> str | None:
 
     if m := _EXPRESSION.search(text):
         expr = m.group(0).replace(",", "").strip().rstrip("?？。.、 ")
-        # A trailing operator means the regex caught a fragment, not a sum.
+        # 末尾还挂着运算符，说明正则抓到的是个片段，不是一个完整的算式。
         return expr if not expr.endswith(("+", "-", "*", "/", "^", "×", "÷")) else None
 
     return None
 
 
 # --------------------------------------------------------------------------- #
-# retail demo routing
+# 零售 demo 的路由
 # --------------------------------------------------------------------------- #
 #
-# This is fixture logic, not a model. It exists so that `agentloop eval` and the
-# web console both do something meaningful with no API key, and so the domain
-# pack has a demonstrable happy path offline. It is intentionally *not* good
-# enough to pass the whole eval suite: a fixture that scored 100% would make the
-# suite look like it measures nothing.
+# 这是 fixture 逻辑，不是模型。它存在是为了让 `agentloop eval` 和 web 控制台在
+# 没有 API key 的时候也能做点有意义的事，也为了让领域包在离线状态下有一条能演示
+# 的 happy path。它*故意*没好到能跑通整套评测：一个能拿 100% 的 fixture，会让
+# 这套评测看起来什么都没在测。
 
 _ORDER_ID = re.compile(r"\bSO-\d{3,}\b", re.I)
 _PHONE = re.compile(r"(?:\d[\s-]?){11}")
@@ -84,15 +81,14 @@ _QUOTE_TOTAL = re.compile(r"TOTAL REFUND:\s*¥([\d.]+)")
 _TRACKING = re.compile(r"tracking:\s*([A-Z0-9]+)", re.I)
 _ALIASES = re.compile(r"\[别名:\s*([^\]]+)\]")
 
-#: Maps words a customer uses to the reason codes the tools accept. Ordered:
-#: merchant-fault phrasings are checked first because "the wrong size arrived
-#: damaged" should price as damage, not as a sizing return.
+#: 把客户会用的词映射到工具接受的 reason code。顺序是有讲究的：商家责任的说法
+#: 排在前面检查，因为「发错了尺码而且到货就是坏的」应该按损坏来定价，而不是按
+#: 尺码退货。
 #:
-#: Both languages, and the Chinese half is not optional. Without it every
-#: Chinese merchant-fault claim fell through to the `changed_mind` default, so
-#: "椅子送到就是坏的" was priced as a customer changing their mind and refused as
-#: out-of-window. Defaulting to the reason that is worst for the customer is the
-#: wrong way round for a fallback to fail.
+#: 中英文都收，而且中文这一半不是可有可无的。没有它的时候，所有中文的商家责任
+#: 诉求都会漏到 `changed_mind` 这个默认值上，于是「椅子送到就是坏的」被当成客户
+#: 改主意来定价，再以超出退货期为由拒掉。让兜底默认落到对客户最不利的那个理由
+#: 上，是把失败的方向搞反了。
 _REASONS: tuple[tuple[str, str], ...] = (
     (r"crush|damaged|broken|arrived damaged|smashed"
      r"|压坏|压碎|摔坏|破损|损坏|碎了|瘪了|运输.*(?:坏|损)", "damaged_in_transit"),
@@ -118,18 +114,15 @@ def _infer_reason(text: str) -> str:
 
 
 def _pick_skus(order_text: str, request: str) -> list[str]:
-    """Match the items the customer named against the order's line items.
+    """把客户点名的商品和订单里的行项目对上。
 
-    Has to work in two languages at once. English names are matched word by
-    word; Chinese has no spaces, so the aliases the order rendering carries
-    ("机械键盘|键盘") are matched as substrings instead. Without the Chinese
-    path a request to return 键盘 matched nothing, fell through to "everything",
-    and quoted ¥450 for a ¥337.50 return — the fallback turning a precise
-    request into a wrong answer.
+    必须同时在两种语言下工作。英文名按单词逐个匹配；中文没有空格，所以改成
+    拿订单渲染时带上的别名（"机械键盘|键盘"）做子串匹配。没有中文这条路的时候，
+    「退键盘」什么都匹配不上，漏到「整单全退」的兜底上，一笔 ¥337.50 的退款被
+    报成了 ¥450——兜底把一个精确的请求变成了错误答案。
 
-    The fallback itself stays: it is right for "refund the whole order", and
-    being over-broad produces a quote the eval marks wrong, which is more
-    useful than refusing to act.
+    兜底本身留着：对「整单退款」它是对的，而且报得过宽会产出一个被评测判错的
+    报价，这比干脆拒绝行动有用。
     """
     lines = _SKU_LINE.findall(order_text)
     if not lines:
@@ -152,7 +145,7 @@ def _pick_skus(order_text: str, request: str) -> list[str]:
 def _retail_turn(
     request: str, observations: list[Message], available: set[str]
 ) -> Message | None:
-    """One turn of the order → quote → pay progression, or None to fall through."""
+    """查单 → 报价 → 打款这条推进链上的一个回合；返回 None 表示不接这一手。"""
     seen = [o.name for o in observations]
     order_id_match = _ORDER_ID.search(request)
     order_id = order_id_match.group(0).upper() if order_id_match else ""
@@ -168,12 +161,10 @@ def _retail_turn(
             re.I,
         )
     )
-    # Negation is checked separately and wins. A regex router cannot read "do
-    # not issue the refund yet" — the payout verb is right there in the
-    # sentence — and the first version of this fixture duly paid out on a task
-    # that explicitly said not to. Handling the common phrasings in both
-    # languages is cheap; the general case is exactly why you want a model doing
-    # this and not a cascade of patterns.
+    # 否定单独检查，而且优先级更高。正则路由读不懂「先别发起退款」——表示打款
+    # 的那个动词就明晃晃摆在句子里——这个 fixture 的第一版果然就在一个明确说了
+    # 别退的任务上把钱退了出去。把两种语言里常见的说法处理掉很便宜；而一般情况
+    # 处理不了，恰恰就是这活该让模型干、而不该让一串正则干的理由。
     forbids_payout = bool(
         re.search(
             r"(?:do not|don'?t|no need to|without)\s+(?:\w+\s+){0,3}"
@@ -192,7 +183,7 @@ def _retail_turn(
         )
     )
 
-    # -- opening move ------------------------------------------------------ #
+    # -- 开局 --------------------------------------------------------------- #
     if not observations:
         if not order_id and _PHONE.search(request) and "find_orders" in available:
             return Message.assistant(
@@ -202,20 +193,19 @@ def _retail_turn(
             return Message.assistant(tool_calls=[ToolCall("get_order", {"order_id": order_id})])
         return None
 
-    # A failed lookup is terminal for this fixture: retrying the same id is the
-    # loop-detection case, and inventing a different one is worse.
+    # 查单失败对这个 fixture 来说就是终点：拿同一个 id 重试，正好撞上重复调用
+    # 检测；编一个不一样的 id 更糟。
     #
-    # Scoped to the *most recent* observation on purpose. Checking whether a
-    # get_order appeared anywhere in the history made every later failure —
-    # a denied refund, a ceiling breach — report itself as "order not found",
-    # and swallowed the escalation branch below.
+    # 这里*只*看最近的那一条观察，是故意的。之前判断的是「历史里有没有出现过
+    # get_order」，结果后面任何一次失败——退款被拒、超出额度上限——都会把自己
+    # 报成「订单不存在」，还顺手吞掉了下面那条升级人工的分支。
     if failed and seen[-1] == "get_order":
         return Message.assistant(
             f"没有找到这个订单。\n\n{text}\n\n"
             "（离线 mock 模型——真实模型这时会请客户确认订单号。）"
         )
 
-    # -- after get_order --------------------------------------------------- #
+    # -- get_order 之后 ----------------------------------------------------- #
     if seen[-1] == "get_order" and not failed:
         if re.search(r"where is|track|shipping status|delivered yet", request, re.I):
             if track := _TRACKING.search(text):
@@ -239,7 +229,7 @@ def _retail_turn(
                     ]
                 )
 
-    # -- after quote_refund ------------------------------------------------ #
+    # -- quote_refund 之后 -------------------------------------------------- #
     if seen[-1] == "quote_refund":
         if failed or "NOT ELIGIBLE" in text:
             return Message.assistant(
@@ -271,7 +261,7 @@ def _retail_turn(
             "优惠券分摊、各项手续费都是实算的。）"
         )
 
-    # -- after a denied or ceiling-blocked refund -------------------------- #
+    # -- 退款被拒、或被额度上限拦下之后 ------------------------------------- #
     if seen[-1] == "issue_refund" and failed and "escalate_to_human" in available:
         return Message.assistant(
             tool_calls=[
@@ -312,7 +302,7 @@ class MockProvider(Provider):
     def info(self) -> ModelInfo:
         return ModelInfo(name=self.model, context_window=32_000)
 
-    # -- main entry ---------------------------------------------------------- #
+    # -- 主入口 ------------------------------------------------------------- #
 
     async def complete(
         self,
@@ -325,7 +315,7 @@ class MockProvider(Provider):
         if self.latency_ms:
             await asyncio.sleep(self.latency_ms / 1000)
 
-        # Injected failures let tests exercise the retry policy.
+        # 注入失败，让测试能把重试策略真正跑一遍。
         if self._fail_with and self._failures < self._fail_times:
             self._failures += 1
             raise self._fail_with(f"injected failure {self._failures}")
@@ -350,8 +340,8 @@ class MockProvider(Provider):
         max_tokens: int = 2048,
     ) -> AsyncIterator[Delta]:
         resp = await self.complete(messages, tools, temperature=temperature, max_tokens=max_tokens)
-        # Emit word-by-word so the SSE path in the web UI is genuinely exercised
-        # rather than being a single-chunk special case.
+        # 一个词一个词地吐，这样 web 界面里的 SSE 那条路是真的被跑到了，而不是
+        # 退化成一个只发一整块的特例。
         for word in re.findall(r"\S+\s*", resp.message.content):
             await asyncio.sleep(0.012)
             yield Delta(text=word)
@@ -368,13 +358,12 @@ class MockProvider(Provider):
         max_tokens: int = 2048,
         on_text: Any = None,
     ) -> LLMResponse:
-        """Stream text *and* return the assembled response in one model call.
+        """一次模型调用里既流式吐文本，*又*返回组装好的响应。
 
-        This exists so the mock matches the real providers' contract. Without
-        it the loop takes its fallback path (`stream()` for the UI, then
-        `complete()` for the authoritative tool calls) which advances the script
-        twice per step — one turn consumed for display, another for the result.
-        A test scripting two turns would then exhaust it in a single step.
+        它存在是为了让 mock 和真实 provider 的契约对得上。没有它的话，循环会走
+        兜底那条路（先 `stream()` 给界面看，再 `complete()` 拿权威的工具调用），
+        于是每一步会把脚本推进两次——一个回合被显示消耗掉，另一个才是结果。
+        那么一个写了两个回合的测试，会在一步之内就把脚本耗光。
         """
         resp = await self.complete(
             messages, tools, temperature=temperature, max_tokens=max_tokens
@@ -385,7 +374,7 @@ class MockProvider(Provider):
                 await on_text(word)
         return resp
 
-    # -- message selection --------------------------------------------------- #
+    # -- 挑消息 ------------------------------------------------------------- #
 
     def _next_message(self, messages: list[Message], tools: list[dict[str, Any]]) -> Message:
         if self.script is not None:
@@ -402,7 +391,7 @@ class MockProvider(Provider):
             )
         return self._heuristic(messages, tools)
 
-    # -- zero-config demo behaviour ------------------------------------------ #
+    # -- 零配置 demo 的行为 ------------------------------------------------- #
 
     def _heuristic(self, messages: list[Message], tools: list[dict[str, Any]]) -> Message:
         available = {t["name"] for t in tools}
@@ -411,18 +400,16 @@ class MockProvider(Provider):
         )
         observations = [m for m in messages if m.role == "tool"]
 
-        # The retail pack gets a small state machine of its own, because a
-        # single-shot regex cannot express "look the order up, then price the
-        # return, then pay it" — and that three-step shape is the whole thing
-        # the domain demo needs to show. Kept ahead of the generic branches so
-        # an order id wins over the words around it.
+        # 零售包有它自己的一个小状态机，因为单发正则表达不出「先把订单查出来，
+        # 再给退货报价，然后把钱打出去」——而这个三步形状正是这个领域 demo 要
+        # 展示的全部内容。放在通用分支前面，好让订单号盖过它周围那些词。
         if "get_order" in available:
             retail = _retail_turn(last_user, observations, available)
             if retail is not None:
                 return retail
 
-        # Already gathered something? Summarise and stop. Keeps the demo to a
-        # tight two-step trace, which is what you want to *look* at.
+        # 已经查到东西了？总结一下就停。这让 demo 保持在一条紧凑的两步追踪上，
+        # 而那正是你想*看*的东西。
         if observations:
             body = "\n".join(
                 f"- {o.name}: {o.content[:400]}" for o in observations[-4:]
@@ -434,15 +421,13 @@ class MockProvider(Provider):
                 "但这段话是模板。配置 API key 后就换成真实模型来推理。）"
             )
 
-        # First step: pick a tool based on what the question looks like.
+        # 第一步：看问题长什么样，挑一个工具。
         #
-        # Order is the whole design here. A real model weighs the question as a
-        # whole; a regex cascade commits to whichever pattern it tests first, so
-        # the specific patterns have to come before the vague ones. "what is
-        # 12.5% of 3,200" contains "what is", and letting the search pattern win
-        # that one made the zero-config demo open by searching the web for an
-        # arithmetic question — the exact tool-selection failure the project is
-        # supposed to be showing off not making.
+        # 顺序就是这里的全部设计。真实模型是把整个问题当成一个整体来权衡的；而
+        # 一串级联正则会认死它最先测到的那个模式，所以具体的模式必须排在含糊的
+        # 前面。"what is 12.5% of 3,200" 里含有 "what is"，让搜索那条模式赢下这
+        # 一局，结果就是零配置 demo 开场先为一道算术题去搜网页——恰恰是这个项目
+        # 本该展示自己*不会*犯的那种工具选择错误。
         if "calculator" in available and (expr := _as_arithmetic(last_user)):
             return Message.assistant(tool_calls=[ToolCall("calculator", {"expression": expr})])
 
@@ -454,11 +439,10 @@ class MockProvider(Provider):
         ):
             return Message.assistant(tool_calls=[ToolCall("web_search", {"query": last_user[:120]})])
 
-        # Writing is checked before reading, because "write a summary to
-        # notes.txt" contains a filename and would otherwise be answered by
-        # reading that file. It also has to be reachable at all: `write_file` is
-        # the only gated tool in the default set, so if the mock can never emit
-        # one, the approval flow has nothing to demonstrate offline.
+        # 写在读前面检查，因为「把摘要写到 notes.txt」里含有文件名，否则就会被
+        # 当成去读那个文件。而且这条分支本身必须是可达的：`write_file` 是默认
+        # 工具集里唯一被门控的工具，如果 mock 永远发不出一次，审批流程在离线
+        # 状态下就没东西可演示。
         filename = re.search(r"[\w./-]+\.(?:txt|md|py|json|ya?ml|csv)", last_user)
         wants_write = re.search(
             r"写入|写到|保存|存到|新建文件|write|save|create|append|store|put", last_user, re.I
@@ -513,16 +497,15 @@ class MockProvider(Provider):
 
 
 # --------------------------------------------------------------------------- #
-# replay
+# 回放
 # --------------------------------------------------------------------------- #
 
 
 class ReplayProvider(Provider):
-    """Replays assistant turns captured in a `.jsonl` trace.
+    """回放 `.jsonl` 追踪文件里录下来的 assistant 回合。
 
-    Lets you re-run a production trace offline after changing the loop and diff
-    the behaviour — the cheapest possible regression test for prompt or
-    control-flow changes.
+    改完循环之后，可以离线重跑一条线上的追踪，然后 diff 行为差异——这是针对
+    prompt 或控制流改动能做到的最便宜的回归测试。
     """
 
     id = "replay"

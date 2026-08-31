@@ -1,9 +1,8 @@
-"""Provider layer: everything vendor-specific lives behind this boundary.
+"""Provider 层：所有跟厂商相关的东西都关在这条边界后面。
 
-`openai_compat` and `anthropic` are deliberately *not* imported here. They pull
-in `httpx` and only matter when a key is present, so importing this package
-stays cheap and cannot fail on a machine that only ever runs the mock provider.
-`factory.build_provider` imports them lazily.
+`openai_compat` 和 `anthropic` 这里*故意*没 import。它们会拉进 `httpx`，而且
+只有配了 key 才用得上，所以 import 这个包既便宜、又不会在一台只跑 mock provider
+的机器上失败。`factory.build_provider` 会惰性 import 它们。
 """
 
 from .base import ModelInfo, Provider, approx_tokens, count_message_tokens

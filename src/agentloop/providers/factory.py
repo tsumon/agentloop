@@ -1,18 +1,16 @@
-"""Provider factory — the whole "bring your own key" story lives here.
+"""Provider 工厂——整个「自带 key」的故事都在这里。
 
-Design goal: `clone && run` must work with **zero** configuration, while a real
-key should require **zero** code changes. That means provider selection is data,
-not branching logic scattered through the app.
+设计目标：`clone && run` 必须**零**配置就能跑，而换成真实的 key 又必须**零**
+代码改动。这意味着 provider 的选择是数据，不是散落在应用各处的分支逻辑。
 
-Resolution order:
+解析顺序：
 
-1. explicit `spec` argument (`"deepseek:deepseek-chat"`)
-2. `AGENTLOOP_PROVIDER` env var
-3. first vendor in `VENDORS` whose API key is present in the environment
-4. `mock` — always works, never touches the network
+1. 显式传入的 `spec` 参数（`"deepseek:deepseek-chat"`）
+2. `AGENTLOOP_PROVIDER` 环境变量
+3. `VENDORS` 里第一个 API key 在环境变量中存在的厂商
+4. `mock`——永远能用，永远不碰网络
 
-Adding a vendor means adding one `Vendor` entry. That is the test of whether the
-abstraction is actually pulling its weight.
+加一个厂商就是加一条 `Vendor` 记录。这条抽象到底有没有在干活，就看这一点。
 """
 
 from __future__ import annotations
@@ -41,7 +39,7 @@ class Vendor:
         return self.label or self.id
 
 
-# Order matters: this is the auto-detection priority.
+# 顺序有意义：这就是自动探测的优先级。
 VENDORS: tuple[Vendor, ...] = (
     Vendor(
         "openai",
@@ -104,8 +102,8 @@ VENDORS: tuple[Vendor, ...] = (
         "meta-llama/Llama-3.3-70B-Instruct-Turbo",
         label="Together",
     ),
-    # Local runtimes: no key needed, so they are never auto-detected (we cannot
-    # tell whether the daemon is up without blocking). Ask for them explicitly.
+    # 本地运行时：不需要 key，所以永远不会被自动探测到（不阻塞就没法知道那个
+    # 守护进程起没起来）。要用就显式指定。
     Vendor(
         "ollama",
         "",
@@ -127,12 +125,12 @@ VENDORS_BY_ID: dict[str, Vendor] = {v.id: v for v in VENDORS}
 
 
 # --------------------------------------------------------------------------- #
-# detection
+# 探测
 # --------------------------------------------------------------------------- #
 
 
 def detect_vendor() -> Vendor | None:
-    """First vendor with credentials in the environment, else None."""
+    """环境里第一个带凭证的厂商，都没有就返回 None。"""
     for v in VENDORS:
         if v.env_key and os.getenv(v.env_key, "").strip():
             return v
@@ -140,7 +138,7 @@ def detect_vendor() -> Vendor | None:
 
 
 def available_providers() -> list[dict[str, object]]:
-    """Introspection for the UI's provider badge and the `doctor` command."""
+    """给界面上的 provider 徽标和 `doctor` 命令做内省用。"""
     out: list[dict[str, object]] = []
     for v in VENDORS:
         out.append(
@@ -167,14 +165,14 @@ def available_providers() -> list[dict[str, object]]:
 
 
 # --------------------------------------------------------------------------- #
-# construction
+# 构造
 # --------------------------------------------------------------------------- #
 
 
 def parse_spec(spec: str) -> tuple[str, str | None]:
-    """`"deepseek:deepseek-chat"` -> `("deepseek", "deepseek-chat")`.
+    """`"deepseek:deepseek-chat"` -> `("deepseek", "deepseek-chat")`。
 
-    Model names contain colons (`qwen2.5:7b`), so split once only.
+    模型名里本身就带冒号（`qwen2.5:7b`），所以只切一次。
     """
     spec = spec.strip()
     if not spec:
@@ -192,7 +190,7 @@ def build_provider(
     allow_mock_fallback: bool = True,
     timeout: float = 90.0,
 ) -> Provider:
-    """Resolve a provider. Never raises when `allow_mock_fallback` is set."""
+    """解析出一个 provider。只要 `allow_mock_fallback` 开着就绝不抛异常。"""
     spec = (spec or os.getenv("AGENTLOOP_PROVIDER", "")).strip()
     model = model or os.getenv("AGENTLOOP_MODEL", "").strip() or None
 
@@ -244,7 +242,7 @@ def build_provider(
 
     extra: dict[str, str] = {}
     if vendor.id == "openrouter":
-        # Optional but polite; OpenRouter uses these for attribution.
+        # 可选，但礼貌一点；OpenRouter 用这两个头做来源归属。
         extra["HTTP-Referer"] = "https://github.com/agentloop"
         extra["X-Title"] = "agentloop"
 

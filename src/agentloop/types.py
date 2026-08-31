@@ -1,8 +1,8 @@
-"""Core data types shared by providers, tools, the agent loop and the tracer.
+"""provider、工具、Agent 循环和 tracer 共用的核心数据类型。
 
-Everything here is a plain dataclass so it can be serialised to JSON without a
-schema library.  The wire-format conversion (OpenAI / Anthropic shapes) lives in
-the provider layer on purpose: the core loop never sees a vendor-specific dict.
+这里全是朴素的 dataclass，不用 schema 库就能序列化成 JSON。线格式的转换
+（OpenAI / Anthropic 各自的形状）**故意**放在 provider 层：核心循环永远不会
+看见任何一家厂商特有的 dict。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Iterable, Literal, Optional
 Role = Literal["system", "user", "assistant", "tool"]
 
 # --------------------------------------------------------------------------- #
-# ids & time
+# id 与时间
 # --------------------------------------------------------------------------- #
 
 
@@ -29,20 +29,20 @@ def now_ms() -> int:
 
 
 # --------------------------------------------------------------------------- #
-# messages
+# 消息
 # --------------------------------------------------------------------------- #
 
 
 @dataclass
 class ToolCall:
-    """A single tool invocation requested by the model."""
+    """模型请求的一次工具调用。"""
 
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
     id: str = field(default_factory=lambda: new_id("call"))
 
     def signature(self) -> str:
-        """Stable string used by the loop-detection guard."""
+        """重复检测护栏用的稳定字符串。"""
         return f"{self.name}({json.dumps(self.arguments, sort_keys=True, ensure_ascii=False)})"
 
     def to_dict(self) -> dict[str, Any]:
@@ -59,13 +59,13 @@ class ToolCall:
 
 @dataclass
 class Message:
-    """Provider-neutral chat message."""
+    """provider 无关的聊天消息。"""
 
     role: Role
     content: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
-    tool_call_id: Optional[str] = None  # set when role == "tool"
-    name: Optional[str] = None  # tool name when role == "tool"
+    tool_call_id: Optional[str] = None  # role == "tool" 时才有
+    name: Optional[str] = None  # role == "tool" 时，这里是工具名
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"role": self.role, "content": self.content}
@@ -87,7 +87,7 @@ class Message:
             name=d.get("name"),
         )
 
-    # convenience constructors -------------------------------------------------
+    # 便捷构造器 -------------------------------------------------------------
     @staticmethod
     def system(text: str) -> "Message":
         return Message(role="system", content=text)
@@ -102,7 +102,7 @@ class Message:
 
 
 # --------------------------------------------------------------------------- #
-# usage / cost
+# 用量 / 成本
 # --------------------------------------------------------------------------- #
 
 
@@ -130,7 +130,7 @@ class Usage:
 
 
 # --------------------------------------------------------------------------- #
-# provider response
+# provider 响应
 # --------------------------------------------------------------------------- #
 
 
@@ -155,7 +155,7 @@ class LLMResponse:
 
 @dataclass
 class Delta:
-    """One chunk of a streamed response."""
+    """流式响应里的一个分片。"""
 
     text: str = ""
     tool_call_partial: bool = False
@@ -163,7 +163,7 @@ class Delta:
 
 
 # --------------------------------------------------------------------------- #
-# tool result
+# 工具结果
 # --------------------------------------------------------------------------- #
 
 
@@ -189,13 +189,13 @@ class ToolResult:
         }
 
     def as_message(self) -> Message:
-        """What gets fed back to the model."""
+        """真正喂回给模型的东西。"""
         body = self.content if self.ok else f"ERROR: {self.error}"
         return Message(role="tool", content=body, tool_call_id=self.call_id, name=self.name)
 
 
 # --------------------------------------------------------------------------- #
-# events (streamed to the UI, recorded by the tracer)
+# 事件（流式推给界面，由 tracer 记录）
 # --------------------------------------------------------------------------- #
 
 EventType = Literal[
@@ -235,11 +235,10 @@ class Event:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Event":
-        """Rebuild an event read back from a trace file.
+        """从追踪文件里读回来的事件重建成对象。
 
-        Tolerant on purpose: a trace written by an older version of the code
-        should still replay, so unknown keys are ignored and missing ones fall
-        back to defaults rather than raising.
+        **故意写得宽容**：旧版本代码写出来的追踪也应该能回放，所以不认识的
+        key 直接忽略，缺的 key 退回默认值，而不是抛异常。
         """
         return cls(
             type=d.get("type", "error"),  # type: ignore[arg-type]
@@ -251,7 +250,7 @@ class Event:
 
 
 # --------------------------------------------------------------------------- #
-# run result
+# 运行结果
 # --------------------------------------------------------------------------- #
 
 StopReason = Literal[

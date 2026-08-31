@@ -1,37 +1,31 @@
-"""The agent loop.
+"""Agent 循环。
 
-This is the whole point of the project, so it is worth being explicit about what
-it does and why it is written this way.
+这是整个项目的核心，所以值得把「做了什么」和「为什么这么写」讲清楚。
 
-The loop is the classic ReAct shape — think, act, observe, repeat — but the
-interesting parts are not the happy path. They are:
+循环本身是经典的 ReAct 形状——思考、行动、观察、重复——但有意思的部分不在
+happy path 上，而在这几处：
 
-* **Every exit is a named `StopReason`.** A loop that can only end by the model
-  saying "done" will hang, burn money, or spin forever in production. There are
-  five other ways out (steps, tokens, wall clock, repetition, error) and each one
-  is reported rather than raised, so the caller always gets a `RunResult`.
+* **每一种退出都是具名的 `StopReason`。** 一个只能靠模型说「我做完了」来结束的
+  循环，上线后一定会挂死、烧钱，或者永远转下去。另外还有五种出口（步数、token、
+  墙钟、重复调用、错误），每一种都是**返回**而不是**抛出**，调用方永远拿得到一个
+  `RunResult`。
 
-* **Loop detection on tool-call signatures.** The most common real failure is a
-  model calling the same tool with the same arguments over and over because the
-  observation did not tell it what it wanted. Counting identical signatures
-  catches this in ~2 extra steps instead of burning the whole step budget. The
-  first repeat gets a nudge injected as a system observation; only a persistent
-  repeat aborts. Nudging first matters — models often recover.
+* **基于调用签名的重复检测。** 线上最常见的失败是模型拿同样的参数反复调同一个
+  工具，因为观察结果没告诉它想要的东西。对相同签名计数能在大约 2 步内抓到，
+  而不是烧完整个步数预算。第一次重复只注入一条纠正提示作为系统观察，只有持续
+  重复才中止。**先提示很重要**——模型往往能自己恢复。
 
-* **Message history stays provider-valid at all times.** An assistant turn with
-  tool calls *must* be followed by exactly one tool result per call. Every error
-  path therefore still appends an observation. Skipping it produces a history
-  that every provider rejects on the next request, and the failure surfaces one
-  step later where it is much harder to read.
+* **消息历史任何时刻都对 provider 合法。** 一个带 tool_calls 的 assistant 轮次
+  *必须*后接每个调用恰好一条 tool result。所以所有错误路径也都要追加观察。
+  少追加一次，产出的历史会被所有 provider 在**下一次**请求时拒绝，故障点比真正
+  的原因晚一步暴露，排查起来难得多。
 
-* **Context compaction, not truncation.** When history approaches the model's
-  window, older turns are summarised and the system prompt plus the most recent
-  turns are kept. Dropping messages from the middle breaks tool_call/tool_result
-  pairing; dropping from the front loses the task. Summarising avoids both.
+* **上下文压缩，不是截断。** 历史接近模型窗口时，把较早的轮次摘要掉，保留
+  system prompt 和最近几轮。从中间删消息会破坏 tool_call/tool_result 的配对；
+  从头删会丢掉任务本身。摘要两个问题都避开了。
 
-* **Events are emitted for everything.** The web UI and the tracer are both just
-  event consumers. That is what makes the run observable after the fact, which is
-  most of what makes an agent debuggable at all.
+* **所有事情都发事件。** Web 界面和 tracer 都只是事件的消费者。这是「运行结束
+  之后仍然能复盘」的前提，而可复盘基本上就是 Agent 可调试性的全部。
 """
 
 from __future__ import annotations
@@ -60,21 +54,19 @@ from .types import (
     now_ms,
 )
 
-# Callback invoked for every event. Sync on purpose: emitting must never be able
-# to block the loop or reorder events.
+# 每个事件都会回调它。**故意是同步的**：发事件绝不能阻塞循环，也绝不能让事件乱序。
 EventSink = Callable[[Event], None]
 
-# Return True to allow a dangerous tool call, False to deny it.
+# 返回 True 放行一次危险调用，False 拒绝。
 ApprovalFn = Callable[[ToolCall], Awaitable[bool]]
 
 
 @dataclass
 class AgentConfig:
-    """Budgets and switches.
+    """预算和开关。
 
-    Defaults are chosen to fail fast in a demo but still be usable: 12 steps is
-    enough for genuine multi-hop work and small enough that a runaway loop costs
-    cents, not dollars.
+    默认值的取法是「演示时快速失败，但仍然够用」：12 步足够完成真正的多跳任务，
+    又小到即使循环失控也只花掉几分钱而不是几十块。
     """
 
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
@@ -84,17 +76,17 @@ class AgentConfig:
     temperature: float = 0.0
     max_output_tokens: int = 2048
 
-    #: "never" | "dangerous" | "always" — which calls need human approval
+    #: "never" | "dangerous" | "always" —— 哪些调用需要人工审批
     approval_mode: str = "never"
 
-    #: abort after a tool-call signature repeats this many times
+    #: 同一个调用签名重复到这个次数就中止
     loop_threshold: int = 3
-    #: inject a corrective nudge on the first repeat before giving up
+    #: 放弃之前，先在第一次重复时注入一条纠正提示
     nudge_on_repeat: bool = True
 
-    #: compact history once it exceeds this fraction of the context window
+    #: 历史超过上下文窗口的这个比例就压缩
     compact_at: float = 0.7
-    #: recent messages always kept verbatim when compacting
+    #: 压缩时始终原样保留的最近消息条数
     keep_recent: int = 6
 
     stream: bool = True
@@ -114,10 +106,10 @@ class AgentConfig:
 
 
 class Agent:
-    """Runs one conversation to completion (or to a budget).
+    """把一次对话跑到结束（或者跑到预算用尽）。
 
-    Not thread-safe and not reusable across concurrent runs: create one per run.
-    State that must survive a run lives in `RunResult`, not on the instance.
+    非线程安全，也不可在并发运行之间复用：一次运行建一个。需要跨越运行存活的
+    状态都放在 `RunResult` 里，不放在实例上。
     """
 
     def __init__(
@@ -135,7 +127,7 @@ class Agent:
         self._sinks: list[EventSink] = [on_event] if on_event else []
         self.approval = approval
 
-    # -- events -------------------------------------------------------------- #
+    # -- 事件 --------------------------------------------------------------- #
 
     def subscribe(self, sink: EventSink) -> None:
         self._sinks.append(sink)
@@ -145,11 +137,11 @@ class Agent:
         for sink in self._sinks:
             try:
                 sink(ev)
-            except Exception:  # noqa: BLE001 - a broken sink must not kill a run
+            except Exception:  # noqa: BLE001 - 一个坏掉的 sink 不能带走整次运行
                 pass
         return ev
 
-    # -- public API ---------------------------------------------------------- #
+    # -- 公开接口 ----------------------------------------------------------- #
 
     async def run(
         self,
@@ -190,7 +182,7 @@ class Agent:
                 step += 1
                 self._emit("step_start", step, run_id)
 
-                # -- budget checks before spending anything ------------------ #
+                # -- 花钱之前先查预算 --------------------------------------- #
                 if time.perf_counter() > deadline:
                     stop = "timeout"
                     self._emit("guard", step, run_id, guard="timeout",
@@ -205,7 +197,7 @@ class Agent:
 
                 messages = await self._maybe_compact(messages, step, run_id)
 
-                # -- model turn ---------------------------------------------- #
+                # -- 模型这一轮 --------------------------------------------- #
                 try:
                     response = await self._call_model(messages, step, run_id)
                 except ProviderError as exc:
@@ -233,14 +225,14 @@ class Agent:
                     ),
                 )
 
-                # -- no tool calls means the model is done ------------------- #
+                # -- 没有工具调用就说明模型讲完了 --------------------------- #
                 if not response.message.tool_calls:
                     result.output = response.message.content
                     stop = "final_answer"
                     self._emit("step_end", step, run_id, had_tool_calls=False)
                     break
 
-                # -- repetition guard --------------------------------------- #
+                # -- 重复调用护栏 ------------------------------------------- #
                 aborted = False
                 for call in response.message.tool_calls:
                     sig = call.signature()
@@ -255,16 +247,15 @@ class Agent:
                         break
 
                     if count == 2 and self.config.nudge_on_repeat and sig not in nudged:
-                        # Nudge *before* executing the duplicate: the model gets a
-                        # chance to change course on the next turn without us
-                        # paying for the same tool call twice.
+                        # 在执行这次重复调用**之前**就提示：让模型下一轮有机会换路子，
+                        # 而我们不用为同一次工具调用付两遍钱。
                         nudged.add(sig)
                         self._emit("guard", step, run_id, guard="repeat_nudge",
                                    detail=f"{call.name} repeated", signature=sig)
 
                 if aborted:
-                    # History still needs an observation per call, even though we
-                    # are bailing out — the caller may resume this conversation.
+                    # 就算要中止，历史里每个调用仍然欠一条观察——调用方可能会
+                    # 接着这段对话继续跑。
                     for call in response.message.tool_calls:
                         messages.append(
                             ToolResult(
@@ -277,7 +268,7 @@ class Agent:
                         )
                     break
 
-                # -- act ----------------------------------------------------- #
+                # -- 行动 --------------------------------------------------- #
                 tool_results = await self._run_tools(
                     response.message.tool_calls, step, run_id
                 )
@@ -300,7 +291,7 @@ class Agent:
                     all_ok=all(tr.ok for tr in tool_results),
                 )
             else:
-                # while-else: the budget ran out without a break
+                # while-else：一次 break 都没走，说明是步数预算耗尽
                 stop = "max_steps"
                 self._emit("guard", step, run_id, guard="max_steps",
                            detail=f"reached {self.config.max_steps} steps")
@@ -310,14 +301,13 @@ class Agent:
             stop = "error"
             self._emit("error", step, run_id, error="cancelled", fatal=True)
             raise
-        except Exception as exc:  # noqa: BLE001 - surface, never crash the caller
+        except Exception as exc:  # noqa: BLE001 - 呈现出来，但绝不让调用方崩掉
             result.error = f"unhandled {type(exc).__name__}: {exc}"
             stop = "error"
             self._emit("error", step, run_id, error=result.error, fatal=True)
 
-        # A run that stopped on a guard still owes the user an answer. Using the
-        # last assistant text is better than returning empty: partial progress is
-        # usually worth something.
+        # 因为护栏而停下的运行，仍然欠用户一个答复。拿最后一条 assistant 文本
+        # 比返回空字符串好：做到一半的进展通常也有价值。
         if not result.output and stop != "final_answer":
             result.output = self._salvage_output(messages, stop)
 
@@ -345,7 +335,7 @@ class Agent:
         )
         return result
 
-    # -- model call ---------------------------------------------------------- #
+    # -- 调用模型 ----------------------------------------------------------- #
 
     async def _call_model(
         self, messages: list[Message], step: int, run_id: str
@@ -373,9 +363,9 @@ class Agent:
                 )
 
             if self.config.stream:
-                # Provider has no assembling streamer: stream for the UI, then do
-                # one non-streaming call for the authoritative tool calls. Only
-                # used by providers that cannot do both at once.
+                # provider 不支持「边流边组装」：先流式给 UI 看，再做一次非流式
+                # 调用拿权威的工具调用。**这条路一次模型回合要付两次钱**，所以只有
+                # 确实做不到二合一的 provider 才会走到这里。
                 buf: list[str] = []
                 async for delta in self.provider.stream(
                     messages,
@@ -398,15 +388,13 @@ class Agent:
 
         t0 = time.perf_counter()
         response = await with_retry(once, self.config.retry, on_retry=on_retry)
-        # Measure here rather than trusting the provider. The loop is the only
-        # layer that sees the whole call including retries and backoff, which is
-        # what "how long did this step take" actually means to whoever is
-        # reading the trace.
+        # 在这里量，而不是信 provider 报的值。循环是唯一能看到整次调用（含重试和
+        # 退避等待）的那一层，而这才是读追踪的人心里「这一步花了多久」的意思。
         if not response.latency_ms:
             response.latency_ms = int((time.perf_counter() - t0) * 1000)
         return response
 
-    # -- tools --------------------------------------------------------------- #
+    # -- 工具 --------------------------------------------------------------- #
 
     async def _run_tools(
         self, calls: list[ToolCall], step: int, run_id: str
@@ -418,10 +406,9 @@ class Agent:
             self._emit("tool_start", step, run_id, name=call.name,
                        arguments=call.arguments, call_id=call.id)
             if await self._needs_approval(call):
-                # Emitted *before* awaiting the decision. The run is about to park
-                # on an event that only a second HTTP request can set, so a client
-                # that never sees this shows a spinner and no prompt — which looks
-                # exactly like a hang.
+                # 在 await 决定**之前**发。接下来这次运行会 park 在一个只有第二个
+                # HTTP 请求才能 set 的 event 上，客户端如果收不到这条事件，就只会
+                # 看到一个转圈、没有确认框——和挂死一模一样。
                 self._emit("guard", step, run_id, guard="approval_required",
                            detail=f"{call.name} needs approval", call_id=call.id,
                            name=call.name, arguments=call.arguments)
@@ -444,8 +431,8 @@ class Agent:
 
         executed = await self.tools.execute_many(approved)
 
-        # Reassemble in the model's original order — providers match tool results
-        # to calls by id, but humans reading a trace match them by position.
+        # 按模型给出的原始顺序重排——provider 靠 id 匹配结果，但人读追踪是靠位置
+        # 匹配的。
         by_id = {tr.call_id: tr for tr in executed + denied}
         ordered = [by_id[c.id] for c in calls if c.id in by_id]
 
@@ -460,11 +447,11 @@ class Agent:
         if mode == "dangerous":
             try:
                 return self.tools.get(call.name).dangerous
-            except Exception:  # noqa: BLE001 - unknown tool fails in execute()
+            except Exception:  # noqa: BLE001 - 未知工具会在 execute() 里正常失败
                 return False
         return False
 
-    # -- context management -------------------------------------------------- #
+    # -- 上下文管理 --------------------------------------------------------- #
 
     async def _maybe_compact(
         self, messages: list[Message], step: int, run_id: str
@@ -479,8 +466,8 @@ class Agent:
         body = [m for m in messages if m.role != "system"]
 
         keep = self.config.keep_recent
-        # Never split a tool_call/tool_result pair: walk back until the first kept
-        # message is not an orphaned tool result.
+        # 绝不能把 tool_call/tool_result 拆开：往前多留几条，直到保留区的第一条
+        # 不是一条孤儿 tool result 为止。
         while keep < len(body) and body[-keep].role == "tool":
             keep += 1
 
@@ -506,7 +493,7 @@ class Agent:
                 max_tokens=600,
             )
             summary = summary_resp.message.content.strip()
-        except Exception:  # noqa: BLE001 - compaction must not fail a run
+        except Exception:  # noqa: BLE001 - 压缩失败不能让整次运行失败
             summary = f"[{len(older)} earlier messages omitted]"
 
         self._emit("guard", step, run_id, guard="compacted",
@@ -519,7 +506,7 @@ class Agent:
             *recent,
         ]
 
-    # -- output salvage ------------------------------------------------------ #
+    # -- 抢救输出 ----------------------------------------------------------- #
 
     @staticmethod
     def _salvage_output(messages: list[Message], stop: StopReason) -> str:
@@ -530,7 +517,7 @@ class Agent:
 
 
 # --------------------------------------------------------------------------- #
-# streaming façade
+# 流式外观
 # --------------------------------------------------------------------------- #
 
 
@@ -541,16 +528,14 @@ async def run_stream(
     history: list[Message] | None = None,
     run_id: str | None = None,
 ) -> AsyncIterator[Event]:
-    """Yield events as they happen, then finish.
+    """边发生边吐事件，然后结束。
 
-    The bridge from the loop's push-based sink to the pull-based async iterator
-    the SSE endpoint wants. An unbounded queue is fine here: the producer is one
-    agent run, and dropping events would corrupt the trace.
+    这是从循环的「推」式 sink 到 SSE 端点想要的「拉」式异步迭代器之间的桥。
+    这里用无界队列是合适的：生产者只有一次 agent 运行，而丢事件会让追踪失真。
 
-    `run_id` is accepted so a caller can mint the id *before* the run starts.
-    The HTTP layer needs that: its approval callback is keyed by run id, and it
-    has to be wired into the `Agent` at construction time — one step earlier than
-    the first event that would otherwise reveal the id.
+    接受 `run_id` 是为了让调用方能在运行开始**之前**就把 id 定下来。HTTP 层需要
+    这个：它的审批回调是按 run id 索引的，必须在构造 `Agent` 的时候就接进去——
+    比第一条能透露 id 的事件还早一步。
     """
     queue: asyncio.Queue[Optional[Event]] = asyncio.Queue()
     agent.subscribe(queue.put_nowait)
@@ -559,7 +544,7 @@ async def run_stream(
         try:
             await agent.run(task, history=history, run_id=run_id)
         finally:
-            queue.put_nowait(None)  # sentinel
+            queue.put_nowait(None)  # 哨兵
 
     task_handle = asyncio.create_task(drive())
     drained = False
@@ -572,14 +557,13 @@ async def run_stream(
             yield ev
     finally:
         if drained:
-            # The sentinel is pushed from `drive`'s `finally`, which runs *before*
-            # the task is marked done. Cancelling here would turn a real crash
-            # into a swallowed CancelledError, so on a clean drain we always await
-            # and let the exception propagate to whoever is iterating.
+            # 哨兵是在 `drive` 的 finally 里推的，那时候 task 还没被标记为 done。
+            # 在这里 cancel 会把一次真实的崩溃变成被吞掉的 CancelledError，
+            # 所以正常排空的情况下一律 await，让异常传给正在迭代的人。
             await task_handle
         else:
-            # Consumer abandoned the iterator (client disconnected, `break`), so
-            # the run is no longer wanted. Cancel it and stay quiet.
+            # 消费者放弃了迭代器（客户端断开、或者 break），这次运行已经没人要了。
+            # 取消掉，并且保持安静。
             task_handle.cancel()
             try:
                 await task_handle

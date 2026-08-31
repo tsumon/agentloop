@@ -1,13 +1,12 @@
-"""Tests for the built-in tool set and the offline mock's tool routing.
+"""内置工具集，以及离线 mock 的工具路由测试。
 
-Two concerns live here because they are two halves of the same promise: that
-`git clone && run` shows a correct agent trace on the first try, with no key.
+两件事放在同一个文件里，是因为它们是同一个承诺的两半：`git clone && run`，不用 key，
+第一次就能看到一条正确的 agent 追踪。
 
-The sandbox tests are the security half. Each blocked case is a real technique,
-not a hypothetical — traversal via `..`, traversal via symlink, SSRF against
-cloud metadata. The routing tests are the demo half: if the mock opens by
-searching the web for an arithmetic question, the project's own headline claim
-is refuted on screen before anyone reads a line of code.
+沙箱那部分是安全的那一半。每一条被拦下的用例都是**真手法**，不是假想——`..` 穿越、
+符号链接穿越、打云元数据的 SSRF。路由那部分是演示的那一半：**如果 mock 一上来就为
+一道算术题去搜网页，项目自己最醒目的那句宣传，在别人读到第一行代码之前就已经被
+屏幕上的画面否掉了。**
 """
 
 from __future__ import annotations
@@ -28,18 +27,17 @@ from agentloop.types import Message
 
 
 # --------------------------------------------------------------------------- #
-# risk classification
+# 风险分级
 # --------------------------------------------------------------------------- #
 
 
 def test_only_irreversible_tools_require_approval(sandbox: SandboxConfig) -> None:
-    """Locks in the split between `dangerous` and `reads_external`.
+    """把 `dangerous` 和 `reads_external` 的分界钉死。
 
-    `write_file` and `python` change things. `http_get` and `web_search` only
-    read. Marking the read-only pair dangerous would put a confirmation dialog
-    in front of every search, and a prompt that fires constantly is a prompt
-    nobody reads — so this asserts the classification directly rather than
-    trusting a comment to hold the line.
+    `write_file` 和 `python` 会改东西。`http_get` 和 `web_search` 只是读。把这对
+    只读工具标成 dangerous，就等于每次搜索前都弹一个确认框，而**一个一直在弹的
+    提示，等于没人看的提示**——所以这里直接断言分级本身，而不是指望一句注释守得住
+    这条线。
     """
     cfg = SandboxConfig(root=sandbox.root, allow_network=True, allow_python=True)
     reg = build_default_registry(cfg)
@@ -59,12 +57,12 @@ def test_only_irreversible_tools_require_approval(sandbox: SandboxConfig) -> Non
 def test_disabled_capabilities_are_absent_not_merely_denied(
     sandbox: SandboxConfig,
 ) -> None:
-    """A tool the deployment forbids should not be advertised to the model.
+    """部署层面禁掉的工具，就不该向模型宣传它的存在。
 
-    Registering it and refusing at call time wastes a step and some tokens on a
-    refusal the model could not have predicted.
+    注册上去、等调用时再拒绝，等于为一次模型根本无从预料的拒绝，白白搭进一步和
+    一些 token。
     """
-    reg = build_default_registry(sandbox)  # network and python off
+    reg = build_default_registry(sandbox)  # 网络和 python 都关着
 
     names = set(reg.names())
     assert "http_get" not in names
@@ -82,15 +80,14 @@ def test_no_root_means_no_file_tools(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# sandbox containment
+# 沙箱围栏
 # --------------------------------------------------------------------------- #
 
 
 def test_relative_paths_inside_root_resolve(sandbox: SandboxConfig) -> None:
     assert resolve_in_sandbox(sandbox, "notes.txt").name == "notes.txt"
     assert resolve_in_sandbox(sandbox, "data/rows.csv").name == "rows.csv"
-    # `..` that stays inside is fine — the guard is about the destination, not
-    # about whether the string looks suspicious.
+    # 没跑出去的 `..` 是可以的——护栏管的是**落点**，不是这个字符串长得可不可疑。
     assert resolve_in_sandbox(sandbox, "data/../notes.txt").name == "notes.txt"
 
 
@@ -109,10 +106,9 @@ def test_traversal_is_denied(sandbox: SandboxConfig, path: str) -> None:
 
 
 def test_symlink_escape_is_denied(sandbox: SandboxConfig) -> None:
-    """The case a string-prefix check silently lets through.
+    """字符串前缀检查会默默放行的那种情况。
 
-    `resolve()` has to run *before* the containment test, or the link's target
-    is never examined.
+    `resolve()` 必须跑在围栏判断*之前*，否则链接到底指向哪儿，压根就没被看过。
     """
     assert sandbox.root is not None
     link = sandbox.root / "evil-link"
@@ -123,7 +119,7 @@ def test_symlink_escape_is_denied(sandbox: SandboxConfig) -> None:
 
 
 def test_sibling_directory_sharing_a_prefix_is_denied(tmp_path: Path) -> None:
-    """`/tmp/root-evil` must not pass a check written against `/tmp/root`."""
+    """针对 `/tmp/root` 写的检查，绝不能让 `/tmp/root-evil` 混过去。"""
     root = tmp_path / "root"
     root.mkdir()
     (tmp_path / "root-evil").mkdir()
@@ -141,7 +137,7 @@ def test_sibling_directory_sharing_a_prefix_is_denied(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "http://169.254.169.254/latest/meta-data/",  # cloud instance metadata
+        "http://169.254.169.254/latest/meta-data/",  # 云实例元数据
         "http://127.0.0.1:6379/",
         "http://localhost:8000/",
         "http://[::1]/",
@@ -167,7 +163,7 @@ def test_allowlist_when_set_excludes_everything_else() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# mock tool routing
+# mock 的工具路由
 # --------------------------------------------------------------------------- #
 
 
@@ -195,9 +191,8 @@ def test_arithmetic_is_recognised(question: str, expected: str) -> None:
     ],
 )
 def test_non_arithmetic_is_not_mistaken_for_a_sum(question: str) -> None:
-    """Guards the other direction: a greedy expression regex matches version
-    numbers and list positions, and sending those to the calculator produces a
-    confident wrong answer rather than a visible failure."""
+    """守另一个方向：贪心的表达式正则会把版本号和列表序号也匹配进来，把这些丢给
+    计算器，产出的是一个自信满满的错误答案，而不是一次看得见的失败。"""
     assert _as_arithmetic(question) is None
 
 
@@ -205,8 +200,8 @@ def test_non_arithmetic_is_not_mistaken_for_a_sum(question: str) -> None:
 async def test_mock_prefers_the_calculator_over_search_for_arithmetic(
     sandbox: SandboxConfig,
 ) -> None:
-    """The regression that started this: "what is 12.5% of 3,200" contains the
-    words "what is", and an earlier ordering let the search pattern win it."""
+    """引出这一切的那次回归："what is 12.5% of 3,200" 里带着 "what is" 这两个词，
+    早先的判断顺序让搜索那条 pattern 把它抢走了。"""
     cfg = SandboxConfig(root=sandbox.root, allow_network=True, allow_python=True)
     reg = build_default_registry(cfg)
     provider = MockProvider()
@@ -234,17 +229,16 @@ async def test_mock_still_routes_genuine_lookups_to_search(
 
 
 # --------------------------------------------------------------------------- #
-# mock retail routing, in both languages
+# mock 的零售路由，中英文都要覆盖
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize(
     "text,reason",
     [
-        # The regression: every Chinese merchant-fault phrasing used to fall
-        # through to the `changed_mind` default, so a genuine defect claim was
-        # priced as buyer's remorse and refused as out-of-window. Defaulting to
-        # the reason worst for the customer is the wrong way for this to fail.
+        # 那次回归：所有中文的「商家责任」表述以前都会一路掉到 `changed_mind` 这个
+        # 默认值上，于是一次真实的质量问题被按「买家后悔」定价，还被当成超期给拒了。
+        # **默认落到对客户最不利的那个原因上，是错误的失败方向。**
         ("椅子送到就是坏的", "defective"),
         ("键盘有质量问题", "defective"),
         ("咖啡压坏了", "damaged_in_transit"),
@@ -268,7 +262,7 @@ def test_reason_inference_covers_both_languages(text: str, reason: str) -> None:
         ("订单 SO-1002 的客户想退键盘", ["EL-KBD-07"]),
         ("想退鼠标", ["EL-MOUSE-02"]),
         ("the keyboard is broken", ["EL-KBD-07"]),
-        # No item named: falling back to the whole order is correct here.
+        # 没点名具体商品：这时候退回到「整单」是对的。
         ("退整单", ["EL-KBD-07", "EL-MOUSE-02"]),
         ("退键盘和鼠标", ["EL-KBD-07", "EL-MOUSE-02"]),
     ],
@@ -276,8 +270,8 @@ def test_reason_inference_covers_both_languages(text: str, reason: str) -> None:
 def test_sku_matching_works_without_word_boundaries(
     request_text: str, expected: list[str]
 ) -> None:
-    """Chinese has no spaces, so the English word-split matched nothing and every
-    request fell back to "the whole order" — quoting ¥450 for a ¥337.50 return."""
+    """中文不带空格，所以按英文单词切分什么也匹配不上，每个请求都退回到「整单」——
+    一次本该 ¥337.50 的退货，被报成了 ¥450。"""
     from agentloop.domains.retail.data import ORDERS
     from agentloop.domains.retail.tools import _render_order
     from agentloop.providers.mock import _pick_skus
@@ -299,14 +293,13 @@ def test_sku_matching_works_without_word_boundaries(
     ],
 )
 def test_payout_intent_respects_negation(text: str, should_pay: bool) -> None:
-    """A regex router cannot read negation — the payout verb sits right there in
-    "do not issue the refund yet", and the first version duly paid out on a task
-    that said not to."""
+    """正则路由读不懂否定——付款那个动词就明晃晃地摆在 "do not issue the refund
+    yet" 里面，于是第一版在一个明说了「先别退」的任务上，老老实实把钱打了出去。"""
     import re
 
     from agentloop.providers.mock import _retail_turn  # noqa: F401
 
-    # Exercised through the real path rather than by re-implementing the regex.
+    # 走真实路径来验，而不是把那段正则再实现一遍。
     from agentloop.domains.retail.data import ORDERS
     from agentloop.domains.retail.tools import _render_order
 
@@ -323,9 +316,9 @@ def test_payout_intent_respects_negation(text: str, should_pay: bool) -> None:
 
 
 def test_a_failed_tool_late_in_the_run_is_not_reported_as_a_missing_order() -> None:
-    """The scoping bug: the "order not found" branch tested whether a get_order
-    appeared *anywhere* in the history, so a denied refund reported itself as a
-    missing order and swallowed the escalation that should have followed."""
+    """那个作用域 bug："order not found" 那条分支判断的是历史里*任何地方*有没有
+    出现过 get_order，于是一次被拒的退款把自己报成了「订单不存在」，顺手吞掉了本该
+    跟上的人工升级。"""
     from agentloop.domains.retail.data import ORDERS
     from agentloop.domains.retail.tools import _render_order
     from agentloop.providers.mock import _retail_turn

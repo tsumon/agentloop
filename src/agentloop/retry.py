@@ -1,17 +1,14 @@
-"""Retry with exponential backoff + full jitter.
+"""指数退避 + full jitter 的重试。
 
-Deliberately small and dependency-free. Two design notes worth defending in a
-review:
+刻意做得很小，零依赖。有两个设计选择值得在 code review 上辩护：
 
-* **Only `retryable` exceptions are retried.** The decision lives in the
-  exception class (see `errors.py`), not in a regex over the message, so adding
-  a provider does not mean touching this file.
-* **Full jitter, not equal jitter.** `sleep = random(0, min(cap, base*2^n))`.
-  When a burst of requests hits a 429 together, equal jitter still leaves them
-  partially synchronised; full jitter spreads them out properly. Costs nothing.
+* **只重试 `retryable` 的异常。** 这个判断落在异常类上（见 `errors.py`），
+  而不是对错误消息做正则匹配，所以新加一个 provider 不需要动这个文件。
+* **用 full jitter，不用 equal jitter。** `sleep = random(0, min(cap, base*2^n))`。
+  一批请求同时撞上 429 的时候，equal jitter 仍然让它们保持部分同步；full jitter
+  才是真正把它们摊开。而且不花任何代价。
 
-`Retry-After` from the provider always wins over our computed backoff — the
-server knows better than we do.
+provider 返回的 `Retry-After` 永远压过我们自己算的退避——服务端比我们清楚。
 """
 
 from __future__ import annotations
@@ -35,7 +32,7 @@ class RetryPolicy:
     jitter: bool = True
 
     def delay_for(self, attempt: int) -> float:
-        """`attempt` is 1-based: the delay *after* the Nth failure."""
+        """`attempt` 从 1 开始：指的是第 N 次失败*之后*等多久。"""
         raw = min(self.max_delay, self.base_delay * (self.multiplier ** (attempt - 1)))
         return random.uniform(0, raw) if self.jitter else raw
 
@@ -46,11 +43,10 @@ async def with_retry(
     *,
     on_retry: Callable[[int, float, BaseException], None] | None = None,
 ) -> T:
-    """Run `fn`, retrying transient provider failures.
+    """跑 `fn`，对瞬时性的 provider 故障做重试。
 
-    `on_retry(attempt, delay, exc)` is a hook so the tracer can record backoff
-    as a visible event — retries that happen silently are retries you cannot
-    debug from a trace.
+    `on_retry(attempt, delay, exc)` 是个钩子，让 tracer 能把退避记成一个可见的
+    事件——悄悄发生的重试，是你事后没法从追踪里排查的重试。
     """
     p = policy or RetryPolicy()
     last: BaseException | None = None
@@ -70,8 +66,8 @@ async def with_retry(
                 on_retry(attempt, delay, exc)
             await asyncio.sleep(delay)
         except (asyncio.TimeoutError, ConnectionError, OSError) as exc:
-            # Network-layer failures never reach us as ProviderError because they
-            # happen below the HTTP client's own error mapping.
+            # 网络层的故障永远不会以 ProviderError 的形式到我们这里，因为它们
+            # 发生在 HTTP 客户端自己那套错误映射的下面一层。
             last = exc
             if attempt == p.max_attempts:
                 raise
@@ -85,7 +81,7 @@ async def with_retry(
 
 
 def retry_after_seconds(headers: dict[str, str]) -> float | None:
-    """Parse `Retry-After` (delta-seconds form only; HTTP-date is rare here)."""
+    """解析 `Retry-After`（只认秒数形式；HTTP-date 在这里很罕见）。"""
     for key in ("retry-after", "Retry-After", "x-ratelimit-reset-after"):
         if key in headers:
             try:

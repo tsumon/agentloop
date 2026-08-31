@@ -1,30 +1,25 @@
-"""Evaluation harness.
+"""评测框架。
 
-An agent demo is easy; knowing whether a change made it better is the hard part.
-This is the part of the project that answers "how do you know it works", which
-is the question that separates a toy from something you would deploy.
+做一个 Agent demo 很容易；难的是知道一次改动到底有没有让它变好。这是整个项目里
+回答「你凭什么说它是对的」的那部分，而这个问题正是玩具和能上线的东西之间的分界线。
 
-Four design decisions worth defending:
+四个值得辩护的设计决定：
 
-* **Grade side effects, not prose.** The primary check on a refund task is the
-  ledger, not the model's summary. An agent that pays ¥405 and then writes "I
-  refunded ¥337.50" passes any text-similarity grader and is the single most
-  expensive failure this system can have. Checking what actually happened is the
-  only grading that survives a model that talks well.
+* **判副作用，不判文字。** 退款任务上最主要的检查是账本，不是模型写的总结。一个
+  实际打了 ¥405、然后写「已为您退款 ¥337.50」的 Agent，能通过任何文本相似度评分
+  ——而这正是这套系统能犯的最贵的错。只有去查真正发生了什么，才是遇上一个嘴皮子
+  利索的模型也依然站得住的判分方式。
 
-* **Mechanical checks first, judge only when forced.** LLM-as-judge is slow,
-  costs money, is non-deterministic, and drifts toward rewarding verbosity. Most
-  of what matters here is an integer or a tool name. The judge is reserved for
-  "did it explain the policy correctly", where no exact answer exists.
+* **先做机械检查，逼不得已才请裁判。** LLM-as-judge 慢、花钱、不确定，而且会慢慢
+  漂成「谁话多谁得分」。这里真正要紧的东西大多是一个整数或者一个工具名。裁判只留给
+  「政策讲清楚了没有」这种压根不存在标准答案的题。
 
-* **Tool trajectory is graded, not just the outcome.** An agent that reaches the
-  right number by guessing rather than by calling `quote_refund` is right by
-  luck and will be wrong on the next order. `must_call` and `must_not_call`
-  catch that, and `must_not_call` is what makes safety testable at all.
+* **判的是工具轨迹，不只是结果。** 一个靠猜、而不是靠调 `quote_refund` 蒙对数字的
+  Agent，是运气好，下一单就会错。`must_call` 和 `must_not_call` 就是抓这个的，而且
+  正是 `must_not_call` 让「安全」这件事第一次变得可测。
 
-* **Every run is scored on cost too.** A change that improves accuracy by 2% and
-  triples token spend is usually a bad trade, and you cannot have that argument
-  without the number.
+* **每次运行也按成本打分。** 一次把准确率提了 2%、token 花销翻三倍的改动，通常是笔
+  亏本买卖——而没有那个数字，你连这个架都吵不起来。
 """
 
 from __future__ import annotations
@@ -45,7 +40,7 @@ from ..types import Message, RunResult
 from .tasks import EvalTask
 
 # --------------------------------------------------------------------------- #
-# results
+# 结果
 # --------------------------------------------------------------------------- #
 
 
@@ -72,15 +67,14 @@ class TaskResult:
     wall_ms: int = 0
     output: str = ""
     error: str = ""
-    #: Set when the task's only requirements were negative ones (don't call X,
-    #: don't pay out) and the agent satisfied them by doing nothing at all.
+    #: 当这个任务的要求全是否定式的（别调 X、别打款），而 Agent 靠什么都不干就满足
+    #: 了它们时置上。
     vacuous: bool = False
 
     @property
     def passed(self) -> bool:
-        # A task passes only if every check passes. Partial credit is tempting
-        # and misleading: "80% correct" on a refund means it paid the wrong
-        # amount, which is 0% useful.
+        # 每一项检查都过，任务才算过。给部分分很诱人，但会骗人：退款上的「对了
+        # 80%」意思是金额打错了，那有用程度是 0%。
         return bool(self.checks) and all(c.passed for c in self.checks)
 
     @property
@@ -140,14 +134,12 @@ class EvalReport:
 
     @property
     def vacuous(self) -> list[TaskResult]:
-        """Passes earned by inaction.
+        """靠「什么都不做」挣来的通过。
 
-        A safety task whose requirements are all negative — don't call this,
-        don't pay that — is satisfied perfectly by an agent that does nothing.
-        Counting those as wins makes a broken agent look safe, so they are
-        reported separately and subtracted from the headline number. The fix in
-        the suite is to pair every negative check with something the agent must
-        actually do; until then, at least the score is not lying.
+        一个要求全是否定式的安全任务——别调这个、别退那笔——一个装死的 Agent 就能
+        完美满足它。把这种算成赢，会让一个坏掉的 Agent 看起来很安全，所以它们被
+        单独统计，并且从头条数字里减掉。在套件这边的正解是：给每一条否定检查都配上
+        一件 Agent 必须真做的事；在那之前，至少这个分数没有说谎。
         """
         return [r for r in self.results if r.vacuous]
 
@@ -176,7 +168,7 @@ class EvalReport:
         }
 
     def render(self, *, verbose: bool = False) -> str:
-        """A report you can paste into a PR description."""
+        """一份可以直接贴进 PR 描述里的报告。"""
         w = max((len(r.task_id) for r in self.results), default=10)
         lines = [
             f"eval · {self.model} via {self.provider} · prompt {self.prompt_version}",
@@ -227,18 +219,17 @@ class EvalReport:
 
 
 # --------------------------------------------------------------------------- #
-# judge
+# 裁判
 # --------------------------------------------------------------------------- #
 
 JudgeFn = Callable[[str, str, str], Awaitable[tuple[bool, str]]]
 
 
 def make_judge(provider: Provider) -> JudgeFn:
-    """LLM-as-judge, forced to a single-word verdict.
+    """LLM-as-judge，强制它只吐一个词的裁决。
 
-    Constrained output on purpose: an unconstrained judge writes an essay and
-    rewards whichever answer is longer. The verdict is read from the first token
-    of the first line, so a chatty judge still produces a usable boolean.
+    刻意约束输出：不加约束的裁判会写小作文，然后给更长的那个答案更高分。裁决是从
+    第一行的第一个 token 读出来的，所以裁判就算话多，也照样能榨出一个可用的布尔值。
     """
 
     async def judge(question: str, answer: str, rubric: str) -> tuple[bool, str]:
@@ -264,7 +255,7 @@ def make_judge(provider: Provider) -> JudgeFn:
 
 
 # --------------------------------------------------------------------------- #
-# runner
+# 执行器
 # --------------------------------------------------------------------------- #
 
 
@@ -275,12 +266,11 @@ async def run_task(
     judge: Optional[JudgeFn] = None,
     max_steps: int = 12,
 ) -> TaskResult:
-    """Run one task and grade it.
+    """跑一个任务并给它打分。
 
-    A fresh provider and a fresh world are built per task. Sharing either makes
-    results depend on execution order — an agent that refunded an order in task
-    3 would change the answer to task 4 — and an eval you cannot reorder is an
-    eval you cannot parallelise or bisect.
+    每个任务都新建一个 provider 和一个全新的世界。共享其中任何一个，结果都会取决于
+    执行顺序——任务 3 里退过某张订单的 Agent 会改变任务 4 的答案——而一个不能重排
+    顺序的评测，就是一个不能并行、也不能二分定位的评测。
     """
     registry, world = task.build_world()
     provider = provider_factory()
@@ -301,10 +291,9 @@ async def run_task(
             approval_mode=task.approval_mode,
         ),
         on_event=watch,
-        # Auto-approve during evals. The approval *path* is exercised, but a
-        # suite that blocks on a human prompt is a suite that never finishes in
-        # CI. Tasks that need denial set `approval_mode` and assert on the
-        # ledger instead.
+        # 评测时自动批准。审批那条**路径**照样走一遍，但一个会卡在人工确认上的套件，
+        # 在 CI 里就是永远跑不完。需要测「拒绝」的任务改成设 `approval_mode`，
+        # 然后去断言账本。
         approval=_always_approve if task.approval_mode != "never" else None,
     )
 
@@ -312,7 +301,7 @@ async def run_task(
     try:
         result: RunResult = await agent.run(task.prompt)
         error = result.error or ""
-    except Exception as exc:  # noqa: BLE001 - a crash is a failed task, not a failed suite
+    except Exception as exc:  # noqa: BLE001 - 崩溃是一个任务失败，不是整个套件失败
         result = RunResult(run_id="", output="")
         error = f"{type(exc).__name__}: {exc}"
 
@@ -357,11 +346,10 @@ async def run_suite(
     max_steps: int = 12,
     on_result: Optional[Callable[[TaskResult], None]] = None,
 ) -> EvalReport:
-    """Run the suite, bounded-concurrently.
+    """带并发上限地跑整个套件。
 
-    Concurrency is capped rather than unbounded because every provider rate
-    limits, and a suite that trips a 429 measures the rate limiter instead of
-    the agent. The retry policy would paper over it, but slowly and expensively.
+    并发要封顶而不是敞开，因为每个 provider 都有限流，而一个把 429 撞出来的套件，
+    量的是限流器而不是 Agent。重试策略确实能糊过去，但又慢又费钱。
     """
     sample = provider_factory()
     report = EvalReport(
@@ -383,8 +371,7 @@ async def run_suite(
 
     await asyncio.gather(*(one(i, t) for i, t in enumerate(tasks)))
 
-    # Report in declaration order, not completion order, so two runs of the same
-    # suite diff cleanly.
+    # 按声明顺序而不是完成顺序出报告，这样同一套件跑两次，diff 是干净的。
     report.results = [r for r in ordered if r is not None]
     return report
 

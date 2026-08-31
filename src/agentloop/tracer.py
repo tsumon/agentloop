@@ -1,22 +1,19 @@
-"""Event-sourced tracing.
+"""事件溯源式的追踪。
 
-The agent loop emits events; everything else is a sink. That single decision is
-what makes this file small. The tracer is not woven through the loop, it just
-subscribes — which means tracing can be turned off, doubled up, or replaced by
-the web UI's queue without touching a line of `loop.py`.
+Agent 循环只管发事件，其余一切都是 sink。就这一个决定，让这个文件能这么小。
+tracer 没有织进循环里，它只是订阅——所以追踪可以关掉、可以叠两份、也可以换成
+Web 界面的那个队列，全程不用碰 `loop.py` 一行代码。
 
-Traces are newline-delimited JSON, one event per line, append-only. The format
-was chosen for three reasons:
+追踪写成按行分隔的 JSON，一行一个事件，只追加。选这个格式有三个理由：
 
-* it survives a crash mid-run (you keep every line written before the crash,
-  unlike a JSON array that needs its closing bracket),
-* `ReplayProvider` can read the `llm_message` events straight back out and
-  re-run a scenario offline with no API calls,
-* `jq` works on it, which matters more in practice than it sounds.
+* 它扛得住运行中途崩溃（崩之前写下的每一行都还在，而一个 JSON 数组少了收尾的
+  方括号就整个作废了），
+* `ReplayProvider` 能把 `llm_message` 事件直接读回去，离线重跑一遍场景，不发
+  任何 API 请求，
+* `jq` 能直接用，这一点的实际价值比听起来大得多。
 
-Cost and latency are computed here rather than in the loop, because they are
-reporting concerns. The loop's job is to be correct; the tracer's job is to make
-it explicable.
+成本和延迟是在这里算的，不在循环里算，因为它们属于「出报表」这件事。循环的职责
+是正确，tracer 的职责是让它可解释。
 """
 
 from __future__ import annotations
@@ -36,13 +33,13 @@ __all__ = ["Tracer", "RunSummary", "read_trace", "summarize_trace", "list_traces
 
 
 # --------------------------------------------------------------------------- #
-# summary
+# 摘要
 # --------------------------------------------------------------------------- #
 
 
 @dataclass
 class RunSummary:
-    """What you actually want to know after a run finished."""
+    """一次运行结束之后，你真正想知道的那些东西。"""
 
     run_id: str = ""
     task: str = ""
@@ -70,10 +67,10 @@ class RunSummary:
 
     @property
     def overhead_ms(self) -> int:
-        """Time spent neither in the model nor in a tool.
+        """既没花在模型上、也没花在工具上的时间。
 
-        Should be near zero. If it isn't, the loop itself is doing something
-        expensive and that is a bug worth finding.
+        应该接近零。如果不是，说明循环本身在干什么昂贵的事，那是个值得挖出来的
+        bug。
         """
         return max(0, self.wall_ms - self.llm_ms - self.tool_ms)
 
@@ -126,11 +123,10 @@ class RunSummary:
 
 
 class Tracer:
-    """An event sink that writes a `.jsonl` trace and accumulates a summary.
+    """一个事件 sink：写出 `.jsonl` 追踪文件，同时累积出一份摘要。
 
-    Usable as a context manager or standalone. Writes are lock-guarded because
-    the loop may emit from several tasks when tools run concurrently, and
-    interleaved partial lines would corrupt the file.
+    可以当上下文管理器用，也可以单独用。写入是加锁的，因为工具并发执行时循环
+    可能从好几个 task 里发事件，半行半行交错写进去会把文件写坏。
     """
 
     def __init__(
@@ -143,12 +139,12 @@ class Tracer:
     ) -> None:
         """
         Args:
-            path: explicit trace file. Overrides `dir`.
-            dir: directory to auto-name a trace file in.
-            keep_deltas: persist token-level `llm_delta` events. Off by default:
-                they are 90% of the event volume and add nothing to a replay,
-                since `llm_message` carries the assembled text.
-            echo: also print a compact line per event to stderr, for CLI runs.
+            path: 直接指定追踪文件。会盖过 `dir`。
+            dir: 在这个目录里自动命名一个追踪文件。
+            keep_deltas: 是否把 token 级的 `llm_delta` 事件也落盘。默认关：
+                它们占了九成的事件量，而且对重放毫无帮助——组装好的完整文本
+                在 `llm_message` 里已经有了。
+            echo: 顺带把每个事件压成一行打到 stderr，给 CLI 运行用。
         """
         self.keep_deltas = keep_deltas
         self.echo = echo
@@ -170,10 +166,10 @@ class Tracer:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self._fh = self.path.open("a", encoding="utf-8")
 
-    # -- sink ---------------------------------------------------------------- #
+    # -- sink --------------------------------------------------------------- #
 
     def __call__(self, event: Event) -> None:
-        """The `EventSink` signature. Pass this straight to `Agent(on_event=...)`."""
+        """`EventSink` 的签名。直接丢给 `Agent(on_event=...)` 就行。"""
         self._accumulate(event)
 
         if event.type == "llm_delta" and not self.keep_deltas:
@@ -184,11 +180,11 @@ class Tracer:
         with self._lock:
             if self._fh is not None:
                 self._fh.write(line + "\n")
-                self._fh.flush()  # a trace you lose on crash is worthless
+                self._fh.flush()  # 崩溃时丢掉的追踪毫无价值
         if self.echo:
             self._echo(event)
 
-    # -- accumulation -------------------------------------------------------- #
+    # -- 累积 --------------------------------------------------------------- #
 
     def _accumulate(self, ev: Event) -> None:
         s = self.summary
@@ -203,8 +199,8 @@ class Tracer:
             s.provider = str(d.get("provider", ""))
 
         elif ev.type == "llm_message":
-            # Cost is emitted at the top level of the event, not inside `usage`:
-            # `Usage` is provider-neutral and pricing belongs to the provider.
+            # 成本发在事件顶层，不在 `usage` 里面：`Usage` 是与 provider 无关的，
+            # 而定价是 provider 自己的事。
             usage = d.get("usage") or {}
             s.prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
             s.completion_tokens += int(usage.get("completion_tokens", 0) or 0)
@@ -233,9 +229,8 @@ class Tracer:
             s.wall_ms = int(d.get("elapsed_ms", d.get("wall_ms", 0)) or 0)
             s.output = str(d.get("output", ""))
             s.steps = max(s.steps, int(d.get("steps", 0) or 0))
-            # run_end carries authoritative totals; prefer them over the
-            # per-message accumulation, which double-counts nothing but can
-            # miss a turn if a sink was attached late.
+            # run_end 带的是权威总量，优先用它，别用逐条消息累加的结果——
+            # 后者不会重复计数，但如果 sink 是中途才挂上去的，就会漏掉一轮。
             usage = d.get("usage") or {}
             if usage:
                 s.prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
@@ -243,7 +238,7 @@ class Tracer:
             if d.get("cost_usd"):
                 s.cost_usd = float(d["cost_usd"])
 
-    # -- console ------------------------------------------------------------- #
+    # -- 控制台 ------------------------------------------------------------- #
 
     def _echo(self, ev: Event) -> None:
         import sys
@@ -254,9 +249,9 @@ class Tracer:
         elif ev.type == "step_start":
             msg = f"--- step {ev.step} ---"
         elif ev.type == "llm_message":
-            # `tool_calls` and `content` live inside the serialised message, not
-            # at the top of the event. Reading them from the wrong level yields
-            # "answer (0 chars)" for every turn, which looks like a model bug.
+            # `tool_calls` 和 `content` 在序列化后的 message 里面，不在事件顶层。
+            # 读错层级的话每一轮都会打成 "answer (0 chars)"，看上去像是模型出了
+            # 问题。
             message = d.get("message") or {}
             calls = message.get("tool_calls") or []
             if calls:
@@ -279,7 +274,7 @@ class Tracer:
             return
         print(f"{ev.type:<12} {msg}", file=sys.stderr)
 
-    # -- lifecycle ----------------------------------------------------------- #
+    # -- 生命周期 ----------------------------------------------------------- #
 
     def close(self) -> None:
         with self._lock:
@@ -298,15 +293,15 @@ class Tracer:
 
 
 # --------------------------------------------------------------------------- #
-# reading traces back
+# 把追踪读回来
 # --------------------------------------------------------------------------- #
 
 
 def read_trace(path: str | Path) -> Iterator[Event]:
-    """Stream events out of a trace file.
+    """把事件从一份追踪文件里流式读出来。
 
-    Malformed lines are skipped rather than fatal: a trace truncated by a crash
-    is still the most useful artefact you have when debugging that crash.
+    坏掉的行跳过，不当致命错误：一份被崩溃截断的追踪，恰恰是你排查那次崩溃时
+    最有用的东西。
     """
     p = Path(path)
     with p.open("r", encoding="utf-8") as fh:
@@ -321,7 +316,7 @@ def read_trace(path: str | Path) -> Iterator[Event]:
 
 
 def summarize_trace(path: str | Path) -> RunSummary:
-    """Rebuild a `RunSummary` from a trace on disk."""
+    """从磁盘上的一份追踪重建出 `RunSummary`。"""
     t = Tracer()
     for ev in read_trace(path):
         t._accumulate(ev)
@@ -329,7 +324,7 @@ def summarize_trace(path: str | Path) -> RunSummary:
 
 
 def list_traces(dir: str | Path) -> list[dict[str, Any]]:
-    """Newest-first index of traces in a directory, for the UI's history list."""
+    """按最新在前，列出一个目录里的追踪，给界面的历史列表用。"""
     d = Path(dir)
     if not d.exists():
         return []

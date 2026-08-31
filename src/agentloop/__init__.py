@@ -1,19 +1,18 @@
-"""agentloop — a small, honest agent runtime.
+"""agentloop —— 一个小而诚实的 Agent 运行时。
 
-A hand-written ReAct-style loop over a pluggable provider layer. No LangChain,
-no hidden control flow: every decision the loop makes is a line of code in
-`loop.py` that you can read in one sitting.
+一个手写的 ReAct 风格循环，跑在一层可插拔的 provider 之上。没有 LangChain，没有
+藏起来的控制流：循环做的每一个决定，都是 `loop.py` 里你能一口气读完的一行代码。
 
-The three ideas the rest of the package is built around:
+这个包其余部分都围着这三个想法搭起来：
 
-1. **The core is provider-neutral.** `types.Message` / `types.ToolCall` are ours,
-   not OpenAI's. Wire formats live and die inside `providers/`.
-2. **A run always ends for a named reason.** Six of them, in `StopReason`.
-   "It just stopped" is not one.
-3. **Everything is an event.** The web UI, the JSONL tracer and the test suite
-   are all just event sinks. Observability is not bolted on.
+1. **核心与 provider 无关。** `types.Message` / `types.ToolCall` 是我们自己的，
+   不是 OpenAI 的。线协议格式的生与死都关在 `providers/` 里面。
+2. **一次运行永远因为一个具名的理由而结束。** 一共六种，都在 `StopReason` 里。
+   「它就是停了」不在其中。
+3. **所有东西都是事件。** Web 界面、JSONL tracer、测试套件，全都只是事件的 sink。
+   可观测性不是事后拧上去的。
 
-Quick start with no API key at all::
+完全不需要 API key 的快速上手::
 
     import asyncio
     from agentloop import Agent, MockProvider, build_default_registry
@@ -22,7 +21,7 @@ Quick start with no API key at all::
     result = asyncio.run(agent.run("What is 12.5% of 3,200?"))
     print(result.output, result.stop_reason)
 
-With a key, the same code picks up whatever is in the environment::
+有 key 的话，同一段代码会自动认环境里配好的东西::
 
     from agentloop import build_provider
     agent = Agent(build_provider(), build_default_registry())
@@ -73,11 +72,11 @@ __version__ = "0.1.0"
 
 __all__ = [
     "__version__",
-    # loop
+    # 循环
     "Agent",
     "AgentConfig",
     "run_stream",
-    # types
+    # 类型
     "Delta",
     "Event",
     "LLMResponse",
@@ -86,7 +85,7 @@ __all__ = [
     "ToolCall",
     "ToolResult",
     "Usage",
-    # providers
+    # provider 层
     "ModelInfo",
     "Provider",
     "MockProvider",
@@ -97,7 +96,7 @@ __all__ = [
     "count_message_tokens",
     "describe_active",
     "detect_vendor",
-    # tools
+    # 工具
     "SandboxConfig",
     "Tool",
     "ToolRegistry",
@@ -106,10 +105,10 @@ __all__ = [
     "format_number",
     "json_schema_for",
     "safe_eval",
-    # retry
+    # 重试
     "RetryPolicy",
     "with_retry",
-    # errors
+    # 错误
     "AgentLoopError",
     "AuthError",
     "BadRequest",

@@ -1,21 +1,19 @@
-"""A calculator that is not `eval()`.
+"""一个不是 `eval()` 的计算器。
 
-`eval()` on model-generated text is a remote code execution hole with extra
-steps: `__import__('os').system('rm -rf ~')` is a valid Python expression. Even
-the folklore mitigation of `eval(expr, {"__builtins__": {}})` is broken — you can
-reach back to the builtins through object introspection
-(`().__class__.__base__.__subclasses__()`).
+对模型生成的文本调 `eval()`，本质上就是一个绕了几步的远程代码执行漏洞：
+`__import__('os').system('rm -rf ~')` 是一个完全合法的 Python 表达式。就连民间
+广为流传的那招 `eval(expr, {"__builtins__": {}})` 也是破的——通过对象内省可以
+一路摸回 builtins（`().__class__.__base__.__subclasses__()`）。
 
-So this walks Python's own AST and evaluates only the node types on an allowlist.
-Anything else — attribute access, subscripts, calls to functions not in the
-allowlist, comprehensions, lambdas — raises before evaluation. That is a
-whitelist, not a blacklist, which is the only version of this that holds up.
+所以这里改成走 Python 自己的 AST，只对白名单上的节点类型求值。别的一律——属性
+访问、下标、调用白名单外的函数、推导式、lambda——在求值之前就抛异常。这是
+whitelist 不是 blacklist，而只有 whitelist 那个版本才站得住。
 
-Two extra guards beyond node types:
+除了节点类型，还多加了两道护栏：
 
-* `**` is capped, because `9**9**9` is a valid arithmetic expression that will
-  hang the process while CPython allocates a number with billions of digits.
-* Expression length and AST depth are capped, for the same class of reason.
+* `**` 有上限，因为 `9**9**9` 是一个合法的算术表达式，而它会让进程在 CPython
+  分配一个几十亿位的数时直接卡死。
+* 表达式长度和 AST 深度也有上限，理由是同一类的。
 """
 
 from __future__ import annotations
@@ -30,16 +28,15 @@ from ..errors import ToolError
 MAX_EXPR_LEN = 500
 MAX_DEPTH = 20
 MAX_POW_EXPONENT = 1_000
-MAX_ABS_RESULT = 1e308  # beyond this float arithmetic is meaningless anyway
+MAX_ABS_RESULT = 1e308  # 超过这个数，浮点运算本身也已经没有意义了
 
-#: Cap on the decimal digit count of a result. Applies to exact ints too, which
-#: is why it is separate from MAX_ABS_RESULT: `10 ** 400` never overflows, it
-#: just returns a 401-digit integer no model can do anything with. 400 digits is
-#: comfortably past any real calculation and still cheap to compute.
+#: 结果十进制位数的上限。对精确整数同样生效，这也是它要和 MAX_ABS_RESULT 分开的
+#: 原因：`10 ** 400` 根本不会溢出，它只是返回一个 401 位的整数，而模型拿它什么
+#: 都干不了。400 位远超任何真实计算的需要，同时算起来还很便宜。
 MAX_RESULT_DIGITS = 400
 
 # --------------------------------------------------------------------------- #
-# allowlists
+# 白名单
 # --------------------------------------------------------------------------- #
 
 _BIN_OPS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
@@ -66,7 +63,7 @@ _COMPARE_OPS: dict[type[ast.cmpop], Callable[[Any, Any], Any]] = {
     ast.GtE: operator.ge,
 }
 
-# Only pure, total functions. Nothing that touches I/O, imports, or state.
+# 只放纯函数、全函数。任何碰 I/O、碰 import、碰状态的都不要。
 _FUNCTIONS: dict[str, Callable[..., Any]] = {
     "abs": abs,
     "round": round,
@@ -113,7 +110,7 @@ _CONSTANTS: dict[str, Any] = {
 
 
 # --------------------------------------------------------------------------- #
-# evaluator
+# 求值器
 # --------------------------------------------------------------------------- #
 
 
@@ -124,13 +121,13 @@ def _depth(node: ast.AST, level: int = 0) -> int:
 
 
 def _eval(node: ast.AST) -> Any:
-    # Numbers and strings.
+    # 数字和字符串。
     if isinstance(node, ast.Constant):
         if isinstance(node.value, (int, float, bool)):
             return node.value
         raise ToolError(f"constants of type {type(node.value).__name__} are not allowed")
 
-    # Named constants: pi, e, tau...
+    # 具名常量：pi、e、tau……
     if isinstance(node, ast.Name):
         if node.id in _CONSTANTS:
             return _CONSTANTS[node.id]
@@ -138,7 +135,7 @@ def _eval(node: ast.AST) -> Any:
             raise ToolError(f"{node.id!r} is a function; call it like {node.id}(x)")
         raise ToolError(f"unknown name {node.id!r}")
 
-    # a + b, a ** b, ...
+    # a + b、a ** b、……
     if isinstance(node, ast.BinOp):
         op_type = type(node.op)
         if op_type not in _BIN_OPS:
@@ -155,7 +152,7 @@ def _eval(node: ast.AST) -> Any:
         _guard_magnitude(result)
         return result
 
-    # -a, +a
+    # -a、+a
     if isinstance(node, ast.UnaryOp):
         op_type = type(node.op)
         if op_type not in _UNARY_OPS:
@@ -175,10 +172,10 @@ def _eval(node: ast.AST) -> Any:
             left = right
         return True
 
-    # sqrt(2), max(1, 2, 3)
+    # sqrt(2)、max(1, 2, 3)
     if isinstance(node, ast.Call):
-        # Only bare names may be called. This is the line that blocks
-        # `().__class__.__base__.__subclasses__()` and every variant of it.
+        # 只允许调用裸名字。**就是这一行**挡掉了
+        # `().__class__.__base__.__subclasses__()` 以及它的所有变种。
         if not isinstance(node.func, ast.Name):
             raise ToolError("only direct calls to allowed functions are permitted")
         if node.keywords:
@@ -201,7 +198,7 @@ def _eval(node: ast.AST) -> Any:
         _guard_magnitude(result)
         return result
 
-    # (1, 2) — allowed only as arguments to min/max/sum
+    # (1, 2) —— 只在作为 min/max/sum 的实参时才允许
     if isinstance(node, (ast.Tuple, ast.List)):
         return [_eval(e) for e in node.elts]
 
@@ -209,12 +206,11 @@ def _eval(node: ast.AST) -> Any:
 
 
 def _guard_pow(base: Any, exponent: Any) -> None:
-    """`9**9**9` is arithmetically valid and will hang the process.
+    """`9**9**9` 算术上完全合法，而且会把进程卡死。
 
-    The check is on the *predicted* digit count, before any computation happens.
-    `10 ** 400` has to be rejected here rather than by `_guard_magnitude`: it
-    produces an exact int, so there is no overflow to catch downstream, and int
-    bit-length limits are far looser than what a model can actually use.
+    检查是在*预估*的位数上做的，发生在任何计算开始之前。`10 ** 400` 必须在这里
+    就拒掉，而不能指望 `_guard_magnitude`：它产出的是一个精确整数，下游根本没有
+    溢出可抓，而 int 的位长限制远比模型实际用得上的范围宽松得多。
     """
     if isinstance(exponent, (int, float)) and abs(exponent) > MAX_POW_EXPONENT:
         raise ToolError(f"exponent too large (max {MAX_POW_EXPONENT})")
@@ -230,13 +226,12 @@ def _guard_pow(base: Any, exponent: Any) -> None:
 
 
 def _guard_magnitude(value: Any) -> None:
-    """Reject results the model cannot use.
+    """拒掉模型用不了的结果。
 
-    `inf` and `nan` are rejected rather than returned: a model that receives
-    "inf" will usually restate it as a real answer. An explicit error makes it
-    re-plan instead, which is the behaviour we want. Note that `1e308 * 10`
-    overflows to `inf` without raising in CPython, so this is the only place
-    that catches it.
+    `inf` 和 `nan` 是拒绝而不是返回：模型收到 "inf" 之后，通常会把它当成一个真
+    答案复述出去。给一个明确的错误，它才会去重新规划，而这正是我们要的行为。
+    另外注意 `1e308 * 10` 在 CPython 里会静悄悄地溢出成 `inf` 而不抛异常，所以
+    这里是唯一能抓住它的地方。
     """
     if isinstance(value, float):
         if math.isnan(value):
@@ -245,8 +240,8 @@ def _guard_magnitude(value: Any) -> None:
             raise ToolError("result overflowed to infinity; magnitudes above ~1e308 are out of range")
         if abs(value) > MAX_ABS_RESULT:
             raise ToolError("result out of range")
-    # Same digit budget as _guard_pow, so `10**400` and `10**200 * 10**200`
-    # are rejected consistently regardless of which path produced them.
+    # 和 _guard_pow 用同一份位数预算，这样 `10**400` 和 `10**200 * 10**200`
+    # 不管是哪条路径产生的，都会被一致地拒掉。
     if isinstance(value, int) and value != 0:
         digits = len(str(abs(value))) if value.bit_length() < 14_000 else MAX_RESULT_DIGITS + 1
         if digits > MAX_RESULT_DIGITS:
@@ -256,15 +251,15 @@ def _guard_magnitude(value: Any) -> None:
 
 
 def safe_eval(expression: str) -> Any:
-    """Evaluate an arithmetic expression without executing arbitrary code."""
+    """求值一个算术表达式，同时不执行任意代码。"""
     expr = (expression or "").strip()
     if not expr:
         raise ToolError("empty expression")
     if len(expr) > MAX_EXPR_LEN:
         raise ToolError(f"expression too long (max {MAX_EXPR_LEN} chars)")
 
-    # Models write `^` for exponentiation and `×`/`÷` for the obvious reasons.
-    # Normalising is friendlier than a validation error the model has to guess at.
+    # 模型会用 `^` 表示乘方，也会用 `×`/`÷`，理由显而易见。
+    # 直接归一化，比丢一个校验错误让模型自己猜要友好得多。
     expr = (
         expr.replace("^", "**")
         .replace("×", "*")
@@ -283,8 +278,8 @@ def safe_eval(expression: str) -> Any:
 
 
 def format_number(value: Any) -> str:
-    """Readable output. Integral floats print without a trailing `.0` so the
-    model does not echo `4.0` when the answer is 4."""
+    """可读的输出。整数值的浮点数打印时不带尾巴上的 `.0`，免得答案是 4 的时候
+    模型跟着复述成 `4.0`。"""
     if isinstance(value, bool):
         return str(value)
     if isinstance(value, float):

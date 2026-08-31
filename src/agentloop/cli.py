@@ -1,20 +1,19 @@
-"""Command line entry point.
+"""命令行入口。
 
-Four subcommands, each one answering a question you actually have:
+四个子命令，每一个都在回答一个你真的会有的问题：
 
-* `run`     — does the loop work, and what did it do? (writes a trace)
-* `serve`   — start the web console
-* `doctor`  — why is it using the mock instead of my API key?
-* `replay`  — re-run a recorded trace against the current code
+* `run`     —— 循环跑不跑得通，它到底做了什么？（会写一份追踪）
+* `serve`   —— 启动 Web 控制台
+* `doctor`  —— 为什么它用的是 mock，而不是我的 API key？
+* `replay`  —— 拿录下来的追踪，在当前代码上重跑一遍
 
-`doctor` earns its place. The single most common confusion with a
-bring-your-own-key tool is silently falling back to the offline provider: the
-demo works, so nothing looks broken, and the user concludes the model is stupid
-rather than absent. Making key resolution inspectable in one command costs
-thirty lines and removes that whole class of bug report.
+`doctor` 配得上它占的这个位置。自带 key 的工具里最常见的困惑，就是**静默降级到
+离线 provider**：demo 照样跑得动，看起来什么都没坏，于是用户得出的结论是「这模型
+真笨」，而不是「模型压根没接上」。把 key 的解析过程做成一条命令就能看清楚，成本
+三十行，换掉的是一整类 bug 报告。
 
-Written against `argparse` rather than click/typer to keep the install to
-FastAPI plus an HTTP client. A CLI this small does not justify a dependency.
+用 `argparse` 写而不是 click/typer，是为了把安装依赖控制在 FastAPI 加一个 HTTP
+客户端。这么小的一个 CLI，不值得为它再多一个依赖。
 """
 
 from __future__ import annotations
@@ -42,12 +41,11 @@ from .tools.builtins import SandboxConfig, build_default_registry
 from .tracer import Tracer, list_traces, summarize_trace
 
 # --------------------------------------------------------------------------- #
-# terminal helpers
+# 终端小工具
 # --------------------------------------------------------------------------- #
 
-#: Colour only when attached to a terminal that wants it. Piping `agentloop run`
-#: into a file should produce clean text, and `NO_COLOR` is a convention worth
-#: honouring for free.
+#: 只有挂在一个想要颜色的终端上时才上色。把 `agentloop run` 的输出灌进文件应该
+#: 得到干净的纯文本，而 `NO_COLOR` 是个顺手就能遵守的约定。
 _TTY = sys.stderr.isatty() and os.getenv("NO_COLOR") is None
 
 
@@ -76,6 +74,26 @@ def _sandbox_from_args(args: argparse.Namespace) -> SandboxConfig:
     )
 
 
+def _registry_from_args(args: argparse.Namespace):
+    """构建工具集：通用工具 + 售后领域包。
+
+    CLI 和 HTTP 服务必须给出**同一套工具**。这里一度只挂了通用工具，于是
+    `agentloop run "订单 SO-1002 ..."` 拿不到任何零售工具，而同样的问题在
+    Web 控制台里却能跑通——同一个仓库两个入口给出两种答案，是最难自查的那类
+    不一致。
+
+    `--no-retail` 留给「只想看通用工具循环」的场景。
+    """
+    cfg = _sandbox_from_args(args)
+    reg = build_default_registry(cfg)
+
+    if not getattr(args, "no_retail", False):
+        from .domains.retail import RetailStore, build_retail_registry
+
+        reg, _store = build_retail_registry(RetailStore(), registry=reg)
+    return reg
+
+
 # --------------------------------------------------------------------------- #
 # run
 # --------------------------------------------------------------------------- #
@@ -94,7 +112,7 @@ async def _run(args: argparse.Namespace) -> int:
         print(dim("run `agentloop doctor` to see what it looked for"), file=sys.stderr)
         return 3
 
-    registry = build_default_registry(_sandbox_from_args(args))
+    registry = _registry_from_args(args)
     if args.tools:
         wanted = [t.strip() for t in args.tools.split(",") if t.strip()]
         unknown = [t for t in wanted if t not in registry]
@@ -134,8 +152,8 @@ async def _run(args: argparse.Namespace) -> int:
             print(dim(f"trace: {tracer.path}"), file=sys.stderr)
         print(file=sys.stderr)
 
-    # The answer goes to stdout, everything else to stderr, so
-    # `agentloop run ... > answer.txt` does the obvious thing.
+    # 答案走 stdout，其余一切走 stderr，这样 `agentloop run ... > answer.txt`
+    # 的行为就是你以为的那个行为。
     if args.json:
         json.dump(result.to_dict(), sys.stdout, ensure_ascii=False, indent=2)
         print()
@@ -146,12 +164,11 @@ async def _run(args: argparse.Namespace) -> int:
 
 
 async def _terminal_approval(call: Any) -> bool:
-    """Ask on the terminal. Anything but an explicit yes is a no.
+    """在终端里问一句。除了明确的 yes，其余一律当 no。
 
-    Reading from stdin inside an async loop would block it, so the prompt runs
-    on a worker thread. Not doing this stalls every other task in the loop for
-    as long as the human takes to answer, which in a CLI is invisible but in a
-    shared runtime is a real outage.
+    在异步循环里读 stdin 会把循环整个阻塞住，所以这个提示跑在工作线程上。不这么
+    做，人想多久，循环里其他所有 task 就跟着卡多久——在 CLI 里这看不出来，但放到
+    共享的运行时里，就是一次实打实的故障。
     """
     prompt = (
         f"\n{yellow('approve?')} {bold(call.name)}"
@@ -179,7 +196,7 @@ def _serve(args: argparse.Namespace) -> int:
 
     from .server import create_app
 
-    app = create_app(sandbox=_sandbox_from_args(args))
+    app = create_app(sandbox=_sandbox_from_args(args), with_retail=not args.no_retail)
     active = describe_active(build_provider())
 
     print(
@@ -203,7 +220,7 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 def _doctor(args: argparse.Namespace) -> int:
-    """Explain provider resolution, then prove it by building one."""
+    """讲清楚 provider 是怎么解析出来的，然后真建一个来证明。"""
     print(bold(f"agentloop {__version__}"))
     print(dim(f"python {sys.version.split()[0]}  ·  prompt {PROMPT_VERSION}"))
     print()
@@ -244,8 +261,8 @@ def _doctor(args: argparse.Namespace) -> int:
     for k, v in active.items():
         print(f"  {k:<22} {v}")
 
-    # Building the provider proves the config parses; it does not prove the
-    # endpoint answers. Say so rather than implying a health check happened.
+    # 能把 provider 建出来，只证明配置解析得动，不证明那个端点会应答。要把这话
+    # 说出来，而不是让人以为已经做过一次健康检查了。
     if not active["is_mock"]:
         print()
         print(dim("  Key found and client built. This does not verify the endpoint"))
@@ -259,7 +276,7 @@ def _doctor(args: argparse.Namespace) -> int:
     print(f"  network                {cfg.allow_network}")
     print(f"  python                 {cfg.allow_python}")
 
-    reg = build_default_registry(cfg)
+    reg = _registry_from_args(args)
     print()
     print(bold(f"tools ({len(reg)})"))
     for t in reg.all():
@@ -275,10 +292,10 @@ def _doctor(args: argparse.Namespace) -> int:
 
 
 async def _replay(args: argparse.Namespace) -> int:
-    """Re-drive a recorded trace through the current loop.
+    """拿录下来的追踪，在当前的循环里重新驱动一遍。
 
-    The cheapest regression test there is for a control-flow or prompt change:
-    the model's turns are fixed, so any behavioural difference is yours.
+    这是改控制流或者改 prompt 时能拿到的最便宜的回归测试：模型那几轮是固定的，
+    所以行为上只要出现差异，那就是你自己改出来的。
     """
     path = Path(args.trace)
     if not path.exists():
@@ -294,7 +311,7 @@ async def _replay(args: argparse.Namespace) -> int:
         return 2
 
     task = args.task and " ".join(args.task) or _task_from_trace(path) or "(replay)"
-    registry = build_default_registry(_sandbox_from_args(args))
+    registry = _registry_from_args(args)
 
     with Tracer(echo=not args.quiet) as tracer:
         agent = Agent(
@@ -332,12 +349,11 @@ def _task_from_trace(path: Path) -> str:
 
 
 async def _eval(args: argparse.Namespace) -> int:
-    """Run the eval suite and report.
+    """跑评测套件并出报告。
 
-    Exits non-zero when the effective pass rate falls below `--min-pass`, so this
-    is directly usable as a CI gate. The *effective* rate is used deliberately:
-    gating on the headline number would let a do-nothing agent through on the
-    strength of its vacuous safety passes.
+    有效通过率低于 `--min-pass` 时退出码非零，所以这条命令可以直接当 CI 卡点用。
+    用**有效**通过率是刻意的：拿总通过率来卡，一个什么都不做的 Agent 会靠那堆
+    空洞的安全项通过混过去。
     """
     from .evals import SUITES, make_judge, run_suite, write_report
 
@@ -359,8 +375,8 @@ async def _eval(args: argparse.Namespace) -> int:
 
     judge = None
     if args.judge:
-        # The judge must be a real model. Letting the mock grade would produce
-        # confident nonsense, which is worse than skipping the rubric checks.
+        # 评审必须是真模型。让 mock 来打分只会产出一本正经的胡话，那比干脆跳过
+        # 评分项还糟。
         if active["is_mock"]:
             print(yellow("  judge disabled: no real model configured"), file=sys.stderr)
         else:
@@ -419,7 +435,7 @@ def _traces(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
-# parser
+# 参数解析
 # --------------------------------------------------------------------------- #
 
 
@@ -447,6 +463,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-write", action="store_true", help="read-only file access")
         sp.add_argument("--no-network", action="store_true", help="disable http_get and web_search")
         sp.add_argument("--no-python", action="store_true", help="disable the python sandbox")
+        sp.add_argument("--no-retail", action="store_true",
+                        help="drop the after-sales tool pack, leaving only the generic tools")
 
     # -- run --
     r = sub.add_parser("run", help="run one task and print the answer")
@@ -523,8 +541,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.cmd == "eval":
             return asyncio.run(_eval(args))
     except KeyboardInterrupt:
-        # 130 is the conventional "killed by SIGINT" status. Printing a
-        # traceback for a deliberate Ctrl-C is noise.
+        # 130 是「被 SIGINT 干掉」的惯例退出码。为一次故意的 Ctrl-C 打一整坨
+        # traceback 只是噪音。
         print(dim("\ninterrupted"), file=sys.stderr)
         return 130
 

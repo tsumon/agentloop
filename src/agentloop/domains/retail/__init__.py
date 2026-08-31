@@ -1,17 +1,14 @@
-"""E-commerce after-sales: order lookup, refund quoting, refund payment.
+"""电商售后：查订单、算退款、打款。
 
-Chosen over a toy domain because refunds put money on the line, which turns
-three of the runtime's features from demos into requirements:
+之所以不挑一个玩具场景，是因为退款真的要动钱，而这一下就把运行时的三个特性从
+「演示」变成了「必需」：
 
-* **Approval gating** — `issue_refund` is the only tool that pays out, so the
-  `dangerous` flag has an obvious referent and the human prompt is rare enough
-  to still be read.
-* **Server-side verification** — the model's arithmetic is checked against a
-  recomputed quote before any money moves, so a hallucinated decimal point is a
-  rejected tool call instead of an incident.
-* **Mechanical evals** — "did it refund the right number of cents" needs no
-  LLM judge. Coupon proration alone produces answers that are wrong in ways
-  prose grading would wave through.
+* **审批门控** —— `issue_refund` 是唯一会打款的工具，所以 `dangerous` 这个 flag
+  有了明确的指向，人工确认也稀少到还会有人真去读。
+* **服务端校验** —— 动钱之前，模型算出来的金额要和重新算一遍的报价对上，所以小数点
+  飘掉只会变成一次被拒的工具调用，而不是一次事故。
+* **机械化评测** —— 「退的分数对不对」根本不需要 LLM 裁判。光是优惠券分摊这一项，
+  就能产出那种「按文字判分一路放行、实际算错」的答案。
 """
 
 from __future__ import annotations

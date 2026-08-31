@@ -317,7 +317,7 @@ server, where one `sys.exit()` takes the whole service down.
 ## Testing
 
 ```bash
-pytest                    # 215 tests, no network, no API key
+pytest                    # 238 tests, no network, no API key
 ```
 
 That last part is a hard rule. A suite that only runs when someone's credit card
