@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+  <title id="title">Agent.run is a named loop with event sinks</title>
+  <desc id="desc">CLI and FastAPI both call Agent.run. The loop thinks, acts, and observes. A dangerous tool parks the run on an approval broker across two HTTP requests. Events fan out to the console, a JSONL tracer, and eval graders. The run always ends with one of six named stop reasons, never by raising.</desc>
+
+  <defs>
+    <pattern id="paper-grid-w" width="30" height="30" patternUnits="userSpaceOnUse">
+      <path d="M30 0 H0 V30" fill="none" stroke="#10151C" stroke-width="0.6" opacity="0.05"/>
+    </pattern>
+    <clipPath id="sheet-w">
+      <rect width="1200" height="440" rx="8"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#sheet-w)">
+    <rect width="1200" height="440" fill="#E9ECF0"/>
+    <rect width="1200" height="440" fill="url(#paper-grid-w)"/>
+
+    <line x1="56" y1="58" x2="1144" y2="58" stroke="#10151C" stroke-width="1.5"/>
+    <text x="56" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="1.6" fill="#78818F">LOOP  Agent.run</text>
+    <text x="1144" y="38" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#78818F">CLI · FastAPI  ·  never raises</text>
+
+    <!-- think / act / observe as a sequence, not three marketing cards -->
+    <g transform="translate(56 84)">
+      <rect width="280" height="100" rx="3" fill="#ECEEFC"/>
+      <text x="20" y="40" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700" fill="#3538C9">think</text>
+      <text x="20" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#454D5C">model turn, streamed</text>
+    </g>
+    <text x="350" y="142" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="28" fill="#78818F">→</text>
+    <g transform="translate(384 84)">
+      <rect width="280" height="100" rx="3" fill="#E0F1EF"/>
+      <text x="20" y="40" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700" fill="#0D6F66">act</text>
+      <text x="20" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#454D5C">tools, then an observation</text>
+    </g>
+    <text x="678" y="142" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="28" fill="#78818F">→</text>
+    <g transform="translate(712 84)">
+      <rect width="432" height="100" rx="3" fill="#FFFFFF" stroke="#CDD3DB"/>
+      <text x="20" y="40" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700" fill="#10151C">observe</text>
+      <text x="20" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#454D5C">every error path still appends a tool result</text>
+    </g>
+
+    <g transform="translate(56 204)">
+      <rect width="1088" height="70" rx="3" fill="#FBEDDB"/>
+      <rect width="4" height="70" fill="#9A5208"/>
+      <text x="20" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#9A5208">approval broker</text>
+      <text x="220" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#10151C">dangerous tools park the run on an asyncio.Event — two HTTP requests.</text>
+      <text x="20" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#10151C">Exactly one tool in nine is gated: issue_refund.</text>
+    </g>
+
+    <!-- event bus as one tape, not three cards -->
+    <g transform="translate(56 294)">
+      <rect width="1088" height="52" rx="3" fill="#FFFFFF" stroke="#CDD3DB"/>
+      <text x="20" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#78818F">EVENTS</text>
+      <text x="140" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#3538C9">console</text>
+      <text x="252" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">SSE</text>
+      <text x="420" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#0D6F66">JSONL tracer</text>
+      <text x="594" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">replay</text>
+      <text x="760" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#9A5208">eval graders</text>
+      <text x="932" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">ledger</text>
+    </g>
+
+    <!-- six named stops as stamps -->
+    <g transform="translate(56 366)">
+      <rect width="168" height="50" rx="3" fill="#10151C"/>
+      <text x="84" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#6EE7B7">final_answer</text>
+      <g transform="translate(184 0)">
+        <rect width="168" height="50" rx="3" fill="#10151C"/>
+        <text x="84" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#FCD34D">max_steps</text>
+      </g>
+      <g transform="translate(368 0)">
+        <rect width="168" height="50" rx="3" fill="#10151C"/>
+        <text x="84" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#FCD34D">token_budget</text>
+      </g>
+      <g transform="translate(552 0)">
+        <rect width="168" height="50" rx="3" fill="#10151C"/>
+        <text x="84" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#FCD34D">timeout</text>
+      </g>
+      <g transform="translate(736 0)">
+        <rect width="168" height="50" rx="3" fill="#10151C"/>
+        <text x="84" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#FCD34D">loop_detected</text>
+      </g>
+      <g transform="translate(920 0)">
+        <rect width="168" height="50" rx="3" fill="#10151C"/>
+        <text x="84" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#FCA5A5">error</text>
+      </g>
+    </g>
+  </g>
+</svg>

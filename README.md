@@ -1,6 +1,8 @@
-# agentloop
-
 **English** · [简体中文](README.zh-CN.md)
+
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="agentloop: a hand-written agent runtime. The worked example looks up order SO-1002, quotes a keyboard refund, waits for approval on issue_refund, and pays ¥337.50. The run ends with stop reason final_answer. One of nine tools is gated.">
+</p>
 
 A production-shaped agent runtime, written by hand. No LangChain, no LlamaIndex,
 no hidden control flow — every decision the loop makes is a line of code you can
@@ -22,6 +24,25 @@ agentloop serve          # http://127.0.0.1:8000
 mock provider. The loop, the guards, the sandbox, the tracing and the evals are
 all real; only the model's reasoning is templated. Set `OPENAI_API_KEY`,
 `DEEPSEEK_API_KEY` or any of six others and the same code path picks it up.
+
+---
+
+## The coupon-proration case
+
+The single task that best explains why this domain was chosen.
+
+Order `SO-1002`: a ¥450 keyboard and a ¥150 mouse, with **¥100 off the whole
+order**. The customer returns the keyboard.
+
+<p align="center">
+  <img src="./assets/readme/ledger.svg" width="100%" alt="SO-1002 keyboard refund: list ¥450, coupon share −¥75, actually paid ¥375, 10% restock −¥37.50, refund ¥337.50. The naive answer ¥405.00 ignores the coupon and overpays ¥67.50.">
+</p>
+
+The plausible wrong answer is ¥405.00 — list price minus the fee, coupon
+ignored. It is off by ¥67.50 on one line, it reads perfectly well in a summary,
+and refunding every line that way returns more than the customer ever paid.
+
+That is what the eval is for, and why it checks the ledger.
 
 ---
 
@@ -56,6 +77,33 @@ The web UI is not a chat window. It is an instrument panel: a step ribbon whose
 segments are scaled by wall time and split into model time versus tool time, so
 a step dominated by a slow tool is visibly wider. Guards appear as tick marks.
 Approval prompts appear inline on the tool call that is waiting.
+
+---
+
+## How a run is shaped
+
+<p align="center">
+  <img src="./assets/readme/loop.svg" width="100%" alt="Agent.run thinks, acts, and observes. Dangerous tools park on an approval broker across two HTTP requests. Events fan out to the console, a JSONL tracer, and eval graders. The run always ends with one of six named stop reasons: final_answer, max_steps, token_budget, timeout, loop_detected, or error.">
+</p>
+
+Everything downstream of the loop is *just an event sink*. The UI, the tracer
+and the test suite subscribe to the same stream, which is what makes a run
+observable after the fact rather than only while you are watching it.
+
+```
+src/agentloop/
+├── loop.py          the agent loop, the guards, the stop reasons
+├── types.py         provider-neutral Message / ToolCall / Event
+├── retry.py         exception-typed retry, full-jitter backoff
+├── prompts.py       versioned; PROMPT_VERSION lands in every trace
+├── tracer.py        JSONL traces, summaries, replay
+├── server.py        FastAPI, SSE, the approval broker
+├── cli.py           run · serve · doctor · eval · replay · traces
+├── providers/       OpenAI-compatible, Anthropic, mock, replay
+├── tools/           registry, JSON-Schema generation, sandbox, safe eval
+├── domains/retail/  the after-sales pack: data, refund engine, tools
+└── evals/           tasks and harness
+```
 
 ---
 
@@ -183,67 +231,7 @@ that scored 100% would prove the suite measures nothing.
 
 ---
 
-## The coupon-proration case
-
-The single task that best explains why this domain was chosen.
-
-Order `SO-1002`: a ¥450 keyboard and a ¥150 mouse, with **¥100 off the whole
-order**. The customer returns the keyboard.
-
-| | |
-|---|---|
-| Keyboard list price | ¥450.00 |
-| Its share of the coupon (450/600 × 100) | −¥75.00 |
-| **Actually paid** | **¥375.00** |
-| Electronics restocking fee, 10% | −¥37.50 |
-| **Refund** | **¥337.50** |
-
-The plausible wrong answer is ¥405.00 — list price minus the fee, coupon
-ignored. It is off by ¥67.50 on one line, it reads perfectly well in a summary,
-and refunding every line that way returns more than the customer ever paid.
-
-That is what the eval is for, and why it checks the ledger.
-
----
-
-## Architecture
-
-```
-                    ┌──────────────┐
-   CLI ────────────▶│              │◀──────────── FastAPI + SSE
-   agentloop run    │  Agent.run   │              /api/run
-                    │              │
-                    │  think →     │              approval broker
-                    │  act →       │◀───────────  (2 requests: the run parks
-                    │  observe     │               on an asyncio.Event)
-                    └──────┬───────┘
-                           │ emits Events
-            ┌──────────────┼──────────────┐
-            ▼              ▼              ▼
-       web console     JSONL tracer    eval graders
-       (SSE stream)    (replayable)    (side effects)
-```
-
-Everything downstream of the loop is *just an event sink*. The UI, the tracer
-and the test suite subscribe to the same stream, which is what makes a run
-observable after the fact rather than only while you are watching it.
-
-```
-src/agentloop/
-├── loop.py          the agent loop, the guards, the stop reasons
-├── types.py         provider-neutral Message / ToolCall / Event
-├── retry.py         exception-typed retry, full-jitter backoff
-├── prompts.py       versioned; PROMPT_VERSION lands in every trace
-├── tracer.py        JSONL traces, summaries, replay
-├── server.py        FastAPI, SSE, the approval broker
-├── cli.py           run · serve · doctor · eval · replay · traces
-├── providers/       OpenAI-compatible, Anthropic, mock, replay
-├── tools/           registry, JSON-Schema generation, sandbox, safe eval
-├── domains/retail/  the after-sales pack: data, refund engine, tools
-└── evals/           tasks and harness
-```
-
-### Providers are a wire-format boundary, nothing more
+## Providers are a wire-format boundary, nothing more
 
 `Message` and `ToolCall` are ours, not OpenAI's. Wire formats live and die
 inside `providers/`. Adding a vendor is one `Vendor` entry — which is the test

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+  <title id="title">agentloop</title>
+  <desc id="desc">A hand-written agent runtime. The worked example looks up order SO-1002, quotes a keyboard refund, waits for approval on issue_refund, and pays ¥337.50. The run ends with stop reason final_answer. One of nine tools is gated.</desc>
+
+  <defs>
+    <pattern id="paper-grid" width="30" height="30" patternUnits="userSpaceOnUse">
+      <path d="M30 0 H0 V30" fill="none" stroke="#10151C" stroke-width="0.6" opacity="0.05"/>
+    </pattern>
+    <clipPath id="sheet">
+      <rect width="1200" height="440" rx="8"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#sheet)">
+    <rect width="1200" height="440" fill="#E9ECF0"/>
+    <rect width="1200" height="440" fill="url(#paper-grid)"/>
+
+    <line x1="56" y1="58" x2="1144" y2="58" stroke="#10151C" stroke-width="1.5"/>
+
+    <text x="56" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="1.6" fill="#78818F">HAND-WRITTEN RUNTIME</text>
+    <text x="1144" y="38" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#78818F">v0.1.0  ·  MIT  ·  no API key</text>
+
+    <text x="56" y="114" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="52" font-weight="700" letter-spacing="-1.8" fill="#10151C">agentloop</text>
+
+    <text x="56" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="22" font-weight="600" fill="#10151C">A production-shaped agent runtime, written by hand.</text>
+    <text x="56" y="180" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="20" fill="#454D5C">The worked example pays refunds — so approval, idempotency, and evals are requirements.</text>
+
+    <text x="56" y="218" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#78818F">RUN  so-1002  keyboard return</text>
+    <g transform="translate(792 206)">
+      <rect width="12" height="12" rx="1" fill="#3538C9"/>
+      <text x="18" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#454D5C">model</text>
+      <rect x="96" width="12" height="12" rx="1" fill="#0D6F66"/>
+      <text x="114" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#454D5C">tool</text>
+      <rect x="178" width="12" height="12" rx="1" fill="#9A5208"/>
+      <text x="196" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#454D5C">guard</text>
+    </g>
+
+    <!-- wall-time ribbon: model stacked over tool, chart-recorder baseline -->
+    <g id="ribbon" transform="translate(56 232)">
+      <rect width="1088" height="100" rx="3" fill="#FFFFFF" stroke="#CDD3DB"/>
+      <line x1="16" y1="78" x2="1072" y2="78" stroke="#E2E6EC" stroke-width="1"/>
+
+      <!-- 1 lookup_order -->
+      <g transform="translate(20 8)">
+        <text x="0" y="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">1</text>
+        <rect x="0" y="20" width="176" height="52" fill="#CDD3DB"/>
+        <rect x="0" y="20" width="176" height="18" fill="#3538C9"/>
+        <rect x="0" y="38" width="176" height="34" fill="#0D6F66"/>
+        <text x="0" y="90" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#10151C">lookup_order</text>
+      </g>
+
+      <!-- 2 quote_refund -->
+      <g transform="translate(212 8)">
+        <text x="0" y="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">2</text>
+        <rect x="0" y="20" width="236" height="52" fill="#CDD3DB"/>
+        <rect x="0" y="20" width="236" height="16" fill="#3538C9"/>
+        <rect x="0" y="36" width="236" height="36" fill="#0D6F66"/>
+        <text x="0" y="90" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#10151C">quote_refund</text>
+      </g>
+
+      <!-- 3 think -->
+      <g transform="translate(464 8)">
+        <text x="0" y="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">3</text>
+        <rect x="0" y="20" width="156" height="52" fill="#3538C9"/>
+        <text x="0" y="90" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#10151C">think</text>
+      </g>
+
+      <!-- 4 issue_refund, parked on approval -->
+      <g transform="translate(636 8)">
+        <text x="0" y="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">4</text>
+        <rect x="0" y="20" width="252" height="52" fill="#CDD3DB"/>
+        <rect x="0" y="20" width="252" height="16" fill="#3538C9"/>
+        <rect x="0" y="36" width="252" height="36" fill="#0D6F66"/>
+        <rect x="230" y="12" width="8" height="8" fill="#9A5208"/>
+        <rect x="240" y="12" width="8" height="8" fill="#9A5208"/>
+        <text x="0" y="90" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#10151C">issue_refund</text>
+        <text x="150" y="90" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#9A5208">approval</text>
+      </g>
+
+      <!-- 5 answer -->
+      <g transform="translate(904 8)">
+        <text x="0" y="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">5</text>
+        <rect x="0" y="20" width="164" height="52" fill="#3538C9"/>
+        <text x="0" y="90" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#10151C">answer</text>
+      </g>
+    </g>
+
+    <g transform="translate(56 372)">
+      <rect width="1088" height="44" rx="3" fill="#10151C"/>
+      <text x="24" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="rgba(255,255,255,0.45)">STOP</text>
+      <text x="88" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#6EE7B7">final_answer</text>
+      <text x="300" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="rgba(255,255,255,0.45)">STEPS</text>
+      <text x="372" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#F4F6F8">5</text>
+      <text x="456" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="rgba(255,255,255,0.45)">LEDGER</text>
+      <text x="544" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#F4F6F8">¥337.50</text>
+      <text x="720" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="rgba(255,255,255,0.45)">GATED</text>
+      <text x="800" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#F4F6F8">1 of 9 tools</text>
+    </g>
+  </g>
+</svg>

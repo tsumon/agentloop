@@ -1,6 +1,8 @@
 [English](README.md) · **简体中文**
 
-# agentloop
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="agentloop：手写的 Agent 运行时。示例运行会查订单 SO-1002、报价退键盘、在 issue_refund 上等待审批，并打出 ¥337.50。运行以 stop_reason final_answer 结束。九个工具里只有一个需要审批。">
+</p>
 
 一个按生产标准写的 Agent 运行时，全部手写。不用 LangChain，不用 LlamaIndex，
 没有藏起来的控制流——循环做的每一个决策，都是你能一口气读完的代码。
@@ -18,6 +20,24 @@ agentloop serve          # http://127.0.0.1:8000
 **不需要 API key。** 没有任何凭证时，运行时会退回到离线 mock 模型。循环、护栏、
 沙箱、追踪、评测全都是真的，只有模型的推理是模板化的。设置 `OPENAI_API_KEY`、
 `DEEPSEEK_API_KEY` 或另外六家中的任意一个，同一条代码路径就会自动接上。
+
+---
+
+## 优惠券分摊这道题
+
+最能说明「为什么选这个业务域」的一道题。
+
+订单 `SO-1002`：一个 ¥450 的键盘和一个 ¥150 的鼠标，**整单减 ¥100**。客户退键盘。
+
+<p align="center">
+  <img src="./assets/readme/ledger.svg" width="100%" alt="SO-1002 退键盘：标价 ¥450，券分摊 −¥75，实付 ¥375，10% 手续费 −¥37.50，退款 ¥337.50。看起来合理的错误答案 ¥405.00 忽略了券，一行多退 ¥67.50。">
+</p>
+
+那个看起来很合理的错误答案是 ¥405.00——标价减手续费，忽略了券。它在这一行上差了
+¥67.50，写进总结里读起来毫无破绽，而且**按这个算法把每一行都退一遍，退出去的钱会
+比客户付的还多**。
+
+这就是评测存在的意义，也是它为什么要去查账本。
 
 ---
 
@@ -51,6 +71,32 @@ agentloop serve                        # 控制台，带实时追踪
 Web 界面不是聊天窗口，是一块仪表盘：顶部的步骤条按墙钟时间等比缩放，并且拆成
 模型耗时和工具耗时两段——被慢工具主导的那一步，宽度上一眼就能看出来。护栏显示
 为刻度标记。审批提示直接内联在正在等待的那次工具调用上。
+
+---
+
+## 一次运行长什么样
+
+<p align="center">
+  <img src="./assets/readme/loop.svg" width="100%" alt="Agent.run 思考、行动、观察。危险工具会在审批 broker 上 park，跨两次 HTTP 请求。事件分发给控制台、JSONL 追踪和评测判分器。运行永远以六种具名原因之一结束：final_answer、max_steps、token_budget、timeout、loop_detected、error。">
+</p>
+
+循环下游的一切**都只是事件的订阅者**。界面、追踪、测试套件订阅的是同一条流，
+这正是为什么一次运行在结束之后仍然可复盘，而不只是在你盯着它看的时候才可见。
+
+```
+src/agentloop/
+├── loop.py          Agent 循环、护栏、终止原因
+├── types.py         协议中立的 Message / ToolCall / Event
+├── retry.py         按异常类型重试，全抖动退避
+├── prompts.py       带版本号；PROMPT_VERSION 写进每条追踪
+├── tracer.py        JSONL 追踪、摘要、回放
+├── server.py        FastAPI、SSE、审批 broker
+├── cli.py           run · serve · doctor · eval · replay · traces
+├── providers/       OpenAI 兼容、Anthropic、mock、replay
+├── tools/           注册表、JSON Schema 生成、沙箱、安全求值
+├── domains/retail/  售后工具包：数据、退款引擎、工具
+└── evals/           任务集与 harness
+```
 
 ---
 
@@ -159,65 +205,7 @@ VOID: 4 pass(es) earned without calling a single tool.
 
 ---
 
-## 优惠券分摊这道题
-
-最能说明「为什么选这个业务域」的一道题。
-
-订单 `SO-1002`：一个 ¥450 的键盘和一个 ¥150 的鼠标，**整单减 ¥100**。客户退键盘。
-
-| | |
-|---|---|
-| 键盘标价 | ¥450.00 |
-| 它分摊到的券额（450/600 × 100） | −¥75.00 |
-| **实付** | **¥375.00** |
-| 电子产品 10% 手续费 | −¥37.50 |
-| **退款** | **¥337.50** |
-
-那个看起来很合理的错误答案是 ¥405.00——标价减手续费，忽略了券。它在这一行上差了
-¥67.50，写进总结里读起来毫无破绽，而且**按这个算法把每一行都退一遍，退出去的钱会
-比客户付的还多**。
-
-这就是评测存在的意义，也是它为什么要去查账本。
-
----
-
-## 架构
-
-```
-                    ┌──────────────┐
-   CLI ────────────▶│              │◀──────────── FastAPI + SSE
-   agentloop run    │  Agent.run   │              /api/run
-                    │              │
-                    │  思考 →      │              审批 broker
-                    │  行动 →      │◀───────────  （两次请求：运行会 park
-                    │  观察        │                在一个 asyncio.Event 上）
-                    └──────┬───────┘
-                           │ 发出 Event
-            ┌──────────────┼──────────────┐
-            ▼              ▼              ▼
-        Web 控制台      JSONL 追踪      评测判分器
-       （SSE 流）      （可回放）      （查副作用）
-```
-
-循环下游的一切**都只是事件的订阅者**。界面、追踪、测试套件订阅的是同一条流，
-这正是为什么一次运行在结束之后仍然可复盘，而不只是在你盯着它看的时候才可见。
-
-```
-src/agentloop/
-├── loop.py          Agent 循环、护栏、终止原因
-├── types.py         协议中立的 Message / ToolCall / Event
-├── retry.py         按异常类型重试，全抖动退避
-├── prompts.py       带版本号；PROMPT_VERSION 写进每条追踪
-├── tracer.py        JSONL 追踪、摘要、回放
-├── server.py        FastAPI、SSE、审批 broker
-├── cli.py           run · serve · doctor · eval · replay · traces
-├── providers/       OpenAI 兼容、Anthropic、mock、replay
-├── tools/           注册表、JSON Schema 生成、沙箱、安全求值
-├── domains/retail/  售后工具包：数据、退款引擎、工具
-└── evals/           任务集与 harness
-```
-
-### provider 只是一层报文格式边界，仅此而已
+## provider 只是一层报文格式边界，仅此而已
 
 `Message` 和 `ToolCall` 是我们自己的类型，不是 OpenAI 的。报文格式只活在
 `providers/` 内部。**加一家厂商 = 加一个 `Vendor` 条目**——这正是检验这层抽象有没有
