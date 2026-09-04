@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+  <title id="title">SO-1002 keyboard refund</title>
+  <desc id="desc">Order SO-1002: a ¥450 mechanical keyboard and a ¥150 mouse with ¥100 off the order. Returning the keyboard refunds ¥337.50 after coupon proration and a 10% electronics restocking fee, not the naive ¥405.00. The eval suite grades that ledger amount, not the model’s prose.</desc>
+
+  <defs>
+    <pattern id="paper-grid-l" width="30" height="30" patternUnits="userSpaceOnUse">
+      <path d="M30 0 H0 V30" fill="none" stroke="#10151C" stroke-width="0.6" opacity="0.05"/>
+    </pattern>
+    <clipPath id="sheet-l">
+      <rect width="1200" height="420" rx="8"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#sheet-l)">
+    <rect width="1200" height="420" fill="#E9ECF0"/>
+    <rect width="1200" height="420" fill="url(#paper-grid-l)"/>
+
+    <line x1="56" y1="58" x2="1144" y2="58" stroke="#10151C" stroke-width="1.5"/>
+    <text x="56" y="38" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="1.6" fill="#78818F">CASE  SO-1002</text>
+    <text x="1144" y="38" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#78818F">grade the ledger, not the sentence</text>
+
+    <text x="56" y="102" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="24" font-weight="700" fill="#10151C">Return the keyboard. Coupon stays on the order.</text>
+    <text x="56" y="134" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="20" fill="#454D5C">¥450 keyboard + ¥150 mouse, ¥100 off the whole order. Customer keeps the mouse.</text>
+
+    <g transform="translate(56 158)">
+      <rect width="648" height="226" rx="3" fill="#FFFFFF" stroke="#CDD3DB"/>
+      <rect width="4" height="226" fill="#0D6F66"/>
+
+      <text x="28" y="36" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#78818F">quote_refund  EL-KBD-07  changed_mind</text>
+
+      <text x="28" y="78" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#454D5C">keyboard list</text>
+      <text x="616" y="78" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#10151C">¥450.00</text>
+
+      <text x="28" y="110" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#454D5C">coupon share  450/600 × 100</text>
+      <text x="616" y="110" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#10151C">−¥75.00</text>
+
+      <text x="28" y="142" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#454D5C">actually paid</text>
+      <text x="616" y="142" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#10151C">¥375.00</text>
+
+      <text x="28" y="174" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#454D5C">electronics restock  10%</text>
+      <text x="616" y="174" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#10151C">−¥37.50</text>
+
+      <line x1="28" y1="190" x2="616" y2="190" stroke="#10151C" stroke-width="1.5"/>
+
+      <text x="28" y="216" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700" fill="#0D6F66">REFUND</text>
+      <text x="616" y="216" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="28" font-weight="700" fill="#0D6F66">¥337.50</text>
+    </g>
+
+    <g transform="translate(728 158)">
+      <rect width="416" height="104" rx="3" fill="#FBE8E6" stroke="#AD2118"/>
+      <text x="20" y="32" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="1.4" fill="#AD2118">NAIVE</text>
+      <text x="20" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#10151C">list − fee, coupon ignored</text>
+      <text x="20" y="92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="28" font-weight="700" fill="#AD2118">¥405.00</text>
+
+      <g transform="translate(0 122)">
+        <rect width="416" height="104" rx="3" fill="#FFFFFF" stroke="#CDD3DB"/>
+        <rect width="4" height="104" fill="#AD2118"/>
+        <text x="20" y="32" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="1.4" fill="#78818F">DELTA</text>
+        <text x="20" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#10151C">overpay on one line</text>
+        <text x="20" y="92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="28" font-weight="700" fill="#10151C">¥67.50</text>
+      </g>
+    </g>
+  </g>
+</svg>
