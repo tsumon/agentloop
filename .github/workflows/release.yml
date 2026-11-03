@@ -109,7 +109,7 @@ jobs:
           
           Built from commit $RELEASE_SHA. Python 3.10–3.12 offline regression tests, fatal Ruff, mypy, real HTTP crash recovery and all 14 deterministic mock evaluations passed before publication. Wheel and source distribution passed metadata checks; clean installed-wheel CLI and packaged web asset checks passed.
           
-          Download the wheel, source archive and SHA256SUMS. Run `sha256sum -c SHA256SUMS` before installing.
+          Download the wheel, source archive and SHA256SUMS. Run \`sha256sum -c SHA256SUMS\` before installing.
           
           This is a private GitHub release, not a PyPI publication or deployment. Retail orders/refunds are in-memory simulation, never real payments. Audit recovery never replays tools. No live-provider, production-security, multi-tenant or OS sandbox guarantee. See the bilingual README and docs/release.md for boundaries.
           EOF
@@ -121,3 +121,27 @@ jobs:
           diff dist/SHA256SUMS "$RUNNER_TEMP/release-verify/SHA256SUMS"
           gh release edit v0.1.0 --draft=false --prerelease=false --latest
           gh release view v0.1.0 --json url,isDraft,isPrerelease,assets
+
+  correct-release-notes:
+    if: github.repository == 'tsumon/agentloop' && contains(github.event.head_commit.message, '[correct-v0.1.0-notes]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Correct checksum instruction in release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view v0.1.0 --json body --jq .body > notes.md
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("notes.md")
+          text = p.read_text()
+          assert "Run  before installing." in text
+          p.write_text(text.replace("Run  before installing.", "Run `sha256sum -c SHA256SUMS` before installing."))
+          PY
+          gh release edit v0.1.0 --notes-file notes.md
+          gh release view v0.1.0 --json body --jq .body
