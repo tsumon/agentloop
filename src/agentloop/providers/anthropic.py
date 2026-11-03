@@ -77,7 +77,7 @@ class AnthropicProvider(Provider):
                 base_url=self.base_url,
                 headers={
                     "Content-Type": "application/json",
-                    "x-api-key": self.api_key,
+                    "x-api-key": self.api_key or "",
                     "anthropic-version": self.version,
                 },
                 timeout=self.timeout,

@@ -814,7 +814,7 @@ function clip(s, max = 1400) {
 async function loadProviders() {
   let body;
   try {
-    body = await (await fetch("/api/providers")).json();
+    body = await (await apiFetch("/api/providers")).json();
   } catch {
     els.badges.innerHTML = `<span class="badge mockup">服务未响应</span>`;
     return;
@@ -849,7 +849,7 @@ async function loadProviders() {
 async function loadTools() {
   let body;
   try {
-    body = await (await fetch("/api/tools")).json();
+    body = await (await apiFetch("/api/tools")).json();
   } catch { return; }
 
   const sb = body.sandbox || {};
@@ -1077,6 +1077,22 @@ const handlers = {
 
 /* -- approval ------------------------------------------------------------- */
 
+let apiToken = "";
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (apiToken) headers.set("Authorization", `Bearer ${apiToken}`);
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 401) {
+    apiToken = prompt("API token (kept in this tab only):") || "";
+    // Only retry authentication-rejected requests, never uncertain network errors.
+    if (apiToken) {
+      headers.set("Authorization", `Bearer ${apiToken}`);
+      return fetch(url, { ...options, headers });
+    }
+  }
+  return response;
+}
+
 function askApproval(d) {
   const el = run.toolRows[d.call_id] || row("tool", d.name, "");
   const box = document.createElement("div");
@@ -1091,17 +1107,24 @@ function askApproval(d) {
   el.appendChild(box);
 
   const answer = async (approved) => {
-    box.classList.add("settled");
-    box.querySelector("p").innerHTML = approved
-      ? `<b>已允许。</b>正在执行 ${esc(d.name)}。`
-      : `<b>已拒绝。</b>模型会收到一条错误，需要另想办法。`;
+    const buttons = box.querySelectorAll("button");
+    buttons.forEach(button => button.disabled = true);
+    box.querySelector("p").textContent = "正在提交审批决定…";
     try {
-      await fetch(`/api/approve/${encodeURIComponent(run.id)}`, {
+      const response = await apiFetch(`/api/approve/${encodeURIComponent(run.id)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ call_id: d.call_id, approved }),
       });
-    } catch { /* the run may have timed out already; the guard event will say so */ }
+      if (!response.ok) {
+        box.querySelector("p").textContent = `审批未被接受 (${response.status})。可能已过期，请检查运行记录。`;
+        return;
+      }
+      box.classList.add("settled");
+      box.querySelector("p").textContent = approved ? "已允许本次调用。" : "已拒绝本次调用。";
+    } catch {
+      box.querySelector("p").textContent = "审批结果未知，请检查运行记录；不会自动重试。";
+    }
   };
 
   box.querySelector(".allow").onclick = () => answer(true);
@@ -1186,7 +1209,7 @@ els.form.addEventListener("submit", async (e) => {
   };
 
   try {
-    const res = await fetch("/api/run", {
+    const res = await apiFetch("/api/run", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),

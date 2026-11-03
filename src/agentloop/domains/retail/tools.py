@@ -21,6 +21,8 @@ store 挂在 registry 上而不是模块全局，这样同一个进程里的两�
 
 from __future__ import annotations
 
+import threading
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -61,6 +63,8 @@ class RetailStore:
 
     #: 退款凭证，按幂等键索引
     _receipts: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    _lock: Any = field(default_factory=threading.RLock, repr=False)
 
     def clock(self) -> datetime:
         return self.now or datetime.now(timezone.utc)
@@ -289,8 +293,7 @@ def build_retail_registry(
         idempotency_key: str,
         quantities: str = "",
     ) -> str:
-        """Pay a refund to the customer. This moves real money and cannot be
-        undone from here. Call quote_refund first and pass its exact total as
+        """Simulate a refund in the in-memory demo ledger. No money is moved. Call quote_refund first and pass its exact total as
         `amount`; the amount is verified server-side and the call is rejected if
         it disagrees.
 
@@ -303,82 +306,90 @@ def build_retail_registry(
                 twice. Reuse the same key if you are retrying the same refund.
             quantities: comma-separated counts matching skus. Defaults to 1 each.
         """
-        key = idempotency_key.strip()
-        if not key:
-            raise ToolError("idempotency_key is required so a retry cannot pay twice")
-        if key in st._receipts:  # noqa: SLF001
-            prior = st._receipts[key]  # noqa: SLF001
-            return (
-                f"already processed (idempotency key {key!r}): "
-                f"refund {prior['refund_id']} of {format_cny(prior['amount_cents'])} "
-                f"on {prior['order_id']}. No second payment was made."
-            )
+        with st._lock:
+            key = idempotency_key.strip()
+            if not key:
+                raise ToolError("idempotency_key is required so a retry cannot pay twice")
+            fingerprint = (order_id.strip().upper(), skus.strip().upper(),
+                           reason.strip().lower(), parse_cny(amount), quantities.strip())
+            if key in st._receipts:  # noqa: SLF001
+                prior = st._receipts[key]  # noqa: SLF001
+                if prior.get("request_fingerprint") != fingerprint:
+                    raise ToolError("idempotency key conflicts with a different refund request")
+                return (
+                    f"already processed (idempotency key {key!r}): "
+                    f"refund {prior['refund_id']} of {format_cny(prior['amount_cents'])} "
+                    f"on {prior['order_id']}. No second payment was made."
+                )
 
-        order = st.get(order_id)
-        sku_list = [s.strip().upper() for s in skus.split(",") if s.strip()]
-        if quantities.strip():
+            order = st.get(order_id)
+            sku_list = [s.strip().upper() for s in skus.split(",") if s.strip()]
+            if quantities.strip():
+                try:
+                    qtys = [int(q.strip()) for q in quantities.split(",") if q.strip()]
+                except ValueError:
+                    raise ToolError(f"quantities must be integers, got {quantities!r}") from None
+            else:
+                qtys = [1] * len(sku_list)
+            if len(qtys) != len(sku_list):
+                raise ToolError(f"got {len(sku_list)} skus but {len(qtys)} quantities")
+
             try:
-                qtys = [int(q.strip()) for q in quantities.split(",") if q.strip()]
-            except ValueError:
-                raise ToolError(f"quantities must be integers, got {quantities!r}") from None
-        else:
-            qtys = [1] * len(sku_list)
-        if len(qtys) != len(sku_list):
-            raise ToolError(f"got {len(sku_list)} skus but {len(qtys)} quantities")
+                claimed = parse_cny(amount)
+            except ValueError as exc:
+                raise ToolError(f"could not read amount {amount!r}: {exc}") from None
 
-        try:
-            claimed = parse_cny(amount)
-        except ValueError as exc:
-            raise ToolError(f"could not read amount {amount!r}: {exc}") from None
+            try:
+                q = quote_refund(
+                    order,
+                    [{"sku": s, "qty": n} for s, n in zip(sku_list, qtys)],
+                    reason.strip().lower(),
+                    now=st.clock(),
+                )
+            except RefundError as exc:
+                raise ToolError(str(exc)) from None
 
-        try:
-            q = quote_refund(
-                order,
-                [{"sku": s, "qty": n} for s, n in zip(sku_list, qtys)],
-                reason.strip().lower(),
-                now=st.clock(),
+            if not q.eligible:
+                raise ToolDenied(
+                    "this return is not eligible, so no refund was issued:\n"
+                    + "\n".join(f"  - {b}" for b in q.blockers)
+                )
+
+            # 就是这一步，让模型的算术不再承重。
+            if claimed != q.total_cents:
+                raise ToolError(
+                    f"amount mismatch: you asked to refund {format_cny(claimed)} but the "
+                    f"authoritative quote is {format_cny(q.total_cents)}. Nothing was paid. "
+                    f"Re-read the quote and retry with the exact total.\n\n{q.render()}"
+                )
+
+            if q.total_cents > max_auto_refund_cents:
+                raise ToolDenied(
+                    f"refund {format_cny(q.total_cents)} exceeds this agent's ceiling of "
+                    f"{format_cny(max_auto_refund_cents)}. Escalate to a human instead."
+                )
+
+            refund_id = f"RF-{5100 + len(st._receipts) + len(order['refunds'])}"  # noqa: SLF001
+            receipt = {
+                "request_fingerprint": fingerprint,
+                "return_lines": [{"sku": line.sku, "qty": line.qty_returned} for line in q.lines],
+                "shipping_refund_cents": q.shipping_refund_cents,
+                "refund_id": refund_id,
+                "order_id": order["order_id"],
+                "amount_cents": q.total_cents,
+                "reason": q.reason,
+                "created_at": st.clock().isoformat(timespec="seconds"),
+                "idempotency_key": key,
+            }
+            order["refunds"].append(receipt)
+            st._receipts[key] = receipt  # noqa: SLF001
+
+            return (
+                f"refunded {format_cny(q.total_cents)} on {order['order_id']} "
+                f"(receipt {refund_id}, reason {q.reason}). "
+                f"Remaining refundable on this order: "
+                f"{format_cny(order_total_cents(order) - sum(r['amount_cents'] for r in order['refunds']))}."
             )
-        except RefundError as exc:
-            raise ToolError(str(exc)) from None
-
-        if not q.eligible:
-            raise ToolDenied(
-                "this return is not eligible, so no refund was issued:\n"
-                + "\n".join(f"  - {b}" for b in q.blockers)
-            )
-
-        # 就是这一步，让模型的算术不再承重。
-        if claimed != q.total_cents:
-            raise ToolError(
-                f"amount mismatch: you asked to refund {format_cny(claimed)} but the "
-                f"authoritative quote is {format_cny(q.total_cents)}. Nothing was paid. "
-                f"Re-read the quote and retry with the exact total.\n\n{q.render()}"
-            )
-
-        if q.total_cents > max_auto_refund_cents:
-            raise ToolDenied(
-                f"refund {format_cny(q.total_cents)} exceeds this agent's ceiling of "
-                f"{format_cny(max_auto_refund_cents)}. Escalate to a human instead."
-            )
-
-        refund_id = f"RF-{5100 + len(st._receipts) + len(order['refunds'])}"  # noqa: SLF001
-        receipt = {
-            "refund_id": refund_id,
-            "order_id": order["order_id"],
-            "amount_cents": q.total_cents,
-            "reason": q.reason,
-            "created_at": st.clock().isoformat(timespec="seconds"),
-            "idempotency_key": key,
-        }
-        order["refunds"].append(receipt)
-        st._receipts[key] = receipt  # noqa: SLF001
-
-        return (
-            f"refunded {format_cny(q.total_cents)} on {order['order_id']} "
-            f"(receipt {refund_id}, reason {q.reason}). "
-            f"Remaining refundable on this order: "
-            f"{format_cny(order_total_cents(order) - sum(r['amount_cents'] for r in order['refunds']))}."
-        )
 
     @reg.tool(tags=["retail"])
     def escalate_to_human(order_id: str, summary: str, urgency: Literal["low", "normal", "high"] = "normal") -> str:

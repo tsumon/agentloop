@@ -224,30 +224,27 @@ def run_python_sandboxed(
 
         started = time.perf_counter()
         try:
-            proc = subprocess.run(
-                [sys.executable, "-I", "-S", str(script)],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                cwd=str(workdir or tmp),
-                env={
-                    "PATH": "/usr/bin:/bin",
-                    "HOME": tmp,
-                    "PYTHONHASHSEED": "0",
-                    # 不带 API key，不带云凭证，不带 session 路径。
-                },
-            )
+            with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+                proc = subprocess.run(
+                    [sys.executable, "-I", "-S", str(script)],
+                    stdout=stdout, stderr=stderr,
+                    timeout=timeout,
+                    cwd=str(workdir or tmp),
+                    env={"PATH": "/usr/bin:/bin", "HOME": tmp, "PYTHONHASHSEED": "0"},
+                )
+                stdout.seek(0)
+                stderr.seek(0)
+                out = stdout.read(max_output + 1).decode("utf-8", errors="replace").strip()
+                err = stderr.read(4000).decode("utf-8", errors="replace").strip()
         except subprocess.TimeoutExpired:
             raise ToolTimeout(f"code did not finish within {timeout}s") from None
         except FileNotFoundError:  # pragma: no cover
             raise ToolError("python interpreter not available") from None
 
         elapsed = int((time.perf_counter() - started) * 1000)
-        out = (proc.stdout or "").strip()
-        err = (proc.stderr or "").strip()
 
         if len(out) > max_output:
-            out = out[:max_output] + f"\n... [truncated, {len(out)} chars total]"
+            out = out[:max_output] + "\n... [truncated]"
 
         parts: list[str] = []
         if out:
@@ -439,10 +436,24 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
             try:
                 async with httpx.AsyncClient(
                     timeout=cfg.http_timeout,
-                    follow_redirects=True,
+                    follow_redirects=False,
                     headers={"User-Agent": "agentloop/0.1 (+https://github.com)"},
                 ) as client:
-                    resp = await client.get(url)
+                    async with client.stream("GET", url) as response:
+                        if response.is_redirect:
+                            raise ToolDenied("redirects are disabled; inspect and request the destination explicitly")
+                        chunks = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            remaining = cfg.max_response_bytes - len(chunks)
+                            chunks.extend(chunk[:remaining])
+                            if len(chunks) >= cfg.max_response_bytes:
+                                break
+                        headers = {key: value for key, value in response.headers.items()
+                                   if key.lower() not in {"content-encoding", "content-length"}}
+                        resp = httpx.Response(response.status_code, headers=headers,
+                                              content=bytes(chunks), request=response.request)
+            except ToolDenied:
+                raise
             except Exception as exc:  # noqa: BLE001 - 呈现给模型
                 raise ToolError(f"request failed: {type(exc).__name__}: {exc}") from None
 
@@ -484,7 +495,7 @@ def build_default_registry(cfg: SandboxConfig | None = None) -> ToolRegistry:
         async def python(code: str) -> str:
             """Run Python 3 in an isolated subprocess and return stdout. Use it
             for multi-step computation, data wrangling or simulation. Only the
-            standard library is available, there is no network, and you must
+            standard library is available, network and host filesystem access are NOT isolated, and you must
             print() anything you want to see.
 
             Args:

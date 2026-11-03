@@ -142,6 +142,13 @@ def _pick_skus(order_text: str, request: str) -> list[str]:
     return wanted or [sku for sku, _n, _q in lines]
 
 
+def _pick_quantities(order_text: str, request: str, skus: list[str]) -> str:
+    """Full-order requests include each ordered unit; individual returns default to one."""
+    full = re.search(r"whole order|entire order|everything|all items|整单|全部", request, re.I)
+    quantities = {sku: qty for sku, _, qty in _SKU_LINE.findall(order_text)}
+    return ",".join(str(quantities.get(sku, 1) if full else 1) for sku in skus)
+
+
 def _retail_turn(
     request: str, observations: list[Message], available: set[str]
 ) -> Message | None:
@@ -156,7 +163,7 @@ def _retail_turn(
 
     wants_money = bool(
         re.search(
-            r"refund|pay|money back|reimburse|get back|entitled to|owed|退款|退钱",
+            r"refund|return|send it back|pay|money back|reimburse|get back|entitled to|owed|退款|退钱|退货",
             request,
             re.I,
         )
@@ -176,7 +183,7 @@ def _retail_turn(
     )
     wants_payout = not forbids_payout and bool(
         re.search(
-            r"pay (?:it|them)? ?out|issue|process|sort out|refund it|please refund"
+            r"pay (?:it|them)? ?out|issue|process|sort out|refund it|please refund|refund the (?:whole|entire) order"
             r"|办了|办理|发起退款|执行退款|退款给|退给他|退给她|把.*退款|给他退|给她退|退款吧|处理一下",
             request,
             re.I,
@@ -185,9 +192,10 @@ def _retail_turn(
 
     # -- 开局 --------------------------------------------------------------- #
     if not observations:
-        if not order_id and _PHONE.search(request) and "find_orders" in available:
+        phone_match = _PHONE.search(request)
+        if not order_id and phone_match and "find_orders" in available:
             return Message.assistant(
-                tool_calls=[ToolCall("find_orders", {"phone": _PHONE.search(request).group(0)})]
+                tool_calls=[ToolCall("find_orders", {"phone": phone_match.group(0)})]
             )
         if order_id:
             return Message.assistant(tool_calls=[ToolCall("get_order", {"order_id": order_id})])
@@ -223,6 +231,9 @@ def _retail_turn(
                             {
                                 "order_id": order_id,
                                 "skus": ",".join(skus),
+                                "quantities": _pick_quantities(
+                                    next((o.content for o in observations if o.name == "get_order"), ""),
+                                    request, skus),
                                 "reason": _infer_reason(request),
                             },
                         )
@@ -249,6 +260,9 @@ def _retail_turn(
                             {
                                 "order_id": order_id,
                                 "skus": ",".join(skus),
+                                "quantities": _pick_quantities(
+                                    next((o.content for o in observations if o.name == "get_order"), ""),
+                                    request, skus),
                                 "reason": _infer_reason(request),
                                 "amount": total.group(1),
                                 "idempotency_key": f"mock-{order_id}-{len(observations)}",
