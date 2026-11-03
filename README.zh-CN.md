@@ -12,6 +12,10 @@
 
 **项目边界：** 单进程开发运行时和本地控制台，不是托管的多租户服务。离线示例不需要 API key。真实模型适配器是可选能力；离线测试不能证明真实端点兼容性或模型效果。
 
+## 发布包
+
+有仓库访问权限的用户可在发布工作流完成后从 [v0.1.0](https://github.com/tsumon/agentloop/releases/tag/v0.1.0) 下载 wheel、源码归档和 SHA-256 校验清单。先运行 `sha256sum -c SHA256SUMS`，再使用 `python -m pip install './agentloop-0.1.0-py3-none-any.whl[server]'` 安装。发布保留在此私有仓库中，不上传 PyPI，也不部署服务。
+
 ## 本地启动
 
 需要 Python 3.10 或更高版本。在已有访问权限的仓库副本中执行：
@@ -153,7 +157,7 @@ python -m twine check dist/*
 
 [CI 工作流](.github/workflows/ci.yml) 定义了 Python 3.10–3.12 的离线测试、类型检查、崩溃重启验证和完整 mock 评测门槛，以及构建和独立安装 wheel 的检查。存在工作流文件不代表托管 CI 已经运行成功。验证范围和发布边界见[发布清单](docs/release.md)。
 
-**2026-11-03 本地验证（Python 3.12）：289 项测试、14/14 项 mock 评测、所列 Ruff 检查和 mypy（29 个源码文件）通过。** 真实 localhost HTTP/SSE 崩溃重启测试、构建、包元数据检查和独立 wheel 的 CLI/网页/API 检查也已通过。这里尚未运行托管 CI 或 Python 3.10/3.11 矩阵；这些结果不代表真实模型或生产安全验证。
+**2026-11-03 本地验证（Python 3.12）：289 项测试、14/14 项 mock 评测、所列 Ruff 检查和 mypy（29 个源码文件）通过。** 真实 localhost HTTP/SSE 崩溃重启测试、构建、包元数据检查和独立 wheel 的 CLI/网页/API 检查也已通过。[托管 CI](https://github.com/tsumon/agentloop/actions/runs/41566854308) 已在候选提交 `8567b034ca4adb548948ea4a4b16d9856f32f84c` 上通过全部四个作业，包含 Python 3.10、3.11 和 3.12；这些结果不代表真实模型或生产安全验证。
 
 ## 延伸阅读
 

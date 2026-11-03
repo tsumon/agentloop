@@ -1,8 +1,8 @@
 # Release preparation / 发布准备
 
-This is a **local release-candidate checklist**, not a publication record. Version `0.1.0` remains unpublished by this workflow. No command below pushes a branch, creates a tag or release, uploads a package, or deploys a service.
+This checklist records local and hosted verification. The authorized private GitHub v0.1.0 release is handled by `.github/workflows/release.yml`: all matrix checks must pass before building and verifying distributions, creating a draft, uploading assets, downloading and checking their hashes, then publishing. The commands below remain local-only; no PyPI upload or service deployment is included.
 
-本清单仅用于本地发布候选验证，不表示已经发布。工作流不会推送分支、创建标签或 release、上传软件包，也不会部署服务。
+本清单记录本地与托管验证。获授权的私有 GitHub v0.1.0 发布由独立 release 工作流执行：矩阵检查、构建与校验、草稿及附件、下载校验完成后才正式发布；不上传 PyPI，不部署服务。
 
 ## Candidate scope / 候选范围
 
@@ -54,7 +54,7 @@ Verified on **2026-11-03 with Python 3.12**, against the local release candidate
 - `python scripts/verify_restart.py` passed using real localhost HTTP/SSE and Bearer authentication: SIGKILL during pending approval, restart classification as interrupted/expired, stale approval HTTP 404, and no file side effect or automatic replay.
 - Source distribution and wheel built; `twine check` passed.
 - Clean wheel installation outside the checkout passed CLI, packaged web asset and API factory checks. The wheel contains the MIT license text.
-- **Not run:** hosted GitHub Actions or the Python 3.10/3.11 matrix. No paid/live-provider call or production security validation is implied.
+- [Hosted GitHub Actions](https://github.com/tsumon/agentloop/actions/runs/41566854308) passed all four jobs on `8567b034ca4adb548948ea4a4b16d9856f32f84c`, including the Python 3.10–3.12 matrix and package check. No paid/live-provider call or production security validation is implied.
 
 上述结果仅证明本地 Python 3.12 候选版本的所列检查通过，不代表托管 CI、其他 Python 版本、真实模型或生产安全已经验证。修改候选代码后应重新运行受影响检查。
 

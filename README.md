@@ -12,6 +12,10 @@ A hand-written ReAct loop, without LangChain or LlamaIndex. Follow the control f
 
 **Scope:** a single-process development runtime and local console, not a hosted, authenticated, multi-tenant service. The offline examples require no API key. Real-provider adapters are optional; offline tests do not establish live-provider compatibility or model quality.
 
+## Release packages
+
+Authorized repository users can download the wheel, source archive and SHA-256 manifest from [v0.1.0](https://github.com/tsumon/agentloop/releases/tag/v0.1.0) once the release workflow completes. Verify with `sha256sum -c SHA256SUMS`, then install the downloaded wheel with `python -m pip install './agentloop-0.1.0-py3-none-any.whl[server]'`. This release stays in this private repository; it is not a PyPI publication or a deployed service.
+
 ## Start locally
 
 Requires Python 3.10 or newer. From your authorized checkout:
@@ -153,7 +157,7 @@ python -m twine check dist/*
 
 The [CI workflow](.github/workflows/ci.yml) defines offline tests, type checks, crash/restart verification and the full mock evaluation gate across Python 3.10–3.12, plus package build and installed-wheel checks. A workflow file is not evidence of a successful hosted CI run. See the [release checklist](docs/release.md) for the verification and publication boundary.
 
-Local verification on **2026-11-03**, Python 3.12: **289 tests**, **14/14 mock evaluations**, fatal Ruff and mypy (29 source files) passed. A real localhost HTTP/SSE crash/restart test passed, as did build, package metadata checks and clean-wheel CLI/web/API checks. Hosted CI and the Python 3.10/3.11 matrix have not been run here. These results are not live-model or production-security validation.
+Local verification on **2026-11-03**, Python 3.12: **289 tests**, **14/14 mock evaluations**, fatal Ruff and mypy (29 source files) passed. A real localhost HTTP/SSE crash/restart test passed, as did build, package metadata checks and clean-wheel CLI/web/API checks. [Hosted CI](https://github.com/tsumon/agentloop/actions/runs/41566854308) passed all four jobs on candidate `8567b034ca4adb548948ea4a4b16d9856f32f84c`, including Python 3.10, 3.11 and 3.12. These results are not live-model or production-security validation.
 
 ## Read next
 
