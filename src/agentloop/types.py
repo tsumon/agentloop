@@ -241,7 +241,7 @@ class Event:
         key 直接忽略，缺的 key 退回默认值，而不是抛异常。
         """
         return cls(
-            type=d.get("type", "error"),  # type: ignore[arg-type]
+            type=d.get("type", "error"),
             data=d.get("data") or {},
             step=int(d.get("step", 0) or 0),
             run_id=str(d.get("run_id", "")),

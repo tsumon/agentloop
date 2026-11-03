@@ -264,7 +264,7 @@ def build_provider(
     timeout: float = 90.0,
 ) -> Provider:
     """解析出一个 provider。只要 `allow_mock_fallback` 开着就绝不抛异常。"""
-    spec = (spec or os.getenv("AGENTLOOP_PROVIDER", "")).strip()
+    spec = (spec or os.getenv("AGENTLOOP_PROVIDER") or "").strip()
     model = model or os.getenv("AGENTLOOP_MODEL", "").strip() or None
 
     if spec.startswith("replay:"):

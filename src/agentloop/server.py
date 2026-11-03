@@ -26,7 +26,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import hmac
+from contextlib import asynccontextmanager, aclosing
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 
@@ -42,6 +45,7 @@ from .prompts import PROMPT_VERSION
 from .providers.factory import available_providers, build_provider, describe_active
 from .tools.builtins import SandboxConfig, build_default_registry
 from .types import Event, ToolCall
+from .storage import RunStore
 
 # --------------------------------------------------------------------------- #
 # 上限
@@ -111,12 +115,13 @@ class _PendingApproval:
 class ApprovalBroker:
     """把一次运行 park 住，直到有人回答，或者超时替他拒绝。
 
-    进程内、不持久化，这是故意的。要扛得住重启就得上持久化存储，而一个活得比
-    自己所属连接还久的审批本来就没有意义——它拦着的那次运行早就没了。
+    等待协程只属于当前进程；可选存储记录审批决定以供审计。重启后未完成的
+    审批会过期，不恢复执行，也不会把历史上的批准用于新的调用。
     """
 
-    def __init__(self, timeout: float = 120.0) -> None:
+    def __init__(self, timeout: float = 120.0, store: RunStore | None = None) -> None:
         self.timeout = timeout
+        self.store = store
         self._pending: dict[str, dict[str, _PendingApproval]] = {}
 
     def waiter(self, run_id: str) -> Any:
@@ -125,6 +130,8 @@ class ApprovalBroker:
         async def ask(call: ToolCall) -> bool:
             slot = _PendingApproval(call)
             self._pending.setdefault(run_id, {})[call.id] = slot
+            if self.store:
+                self.store.approval(run_id, call.id, "pending")
             try:
                 await asyncio.wait_for(slot.event.wait(), timeout=self.timeout)
             except asyncio.TimeoutError:
@@ -134,14 +141,18 @@ class ApprovalBroker:
                 return False
             finally:
                 self._pending.get(run_id, {}).pop(call.id, None)
+                if self.store and not slot.event.is_set():
+                    self.store.approval(run_id, call.id, "expired")
             return slot.approved
 
         return ask
 
     def resolve(self, run_id: str, call_id: str, approved: bool) -> bool:
         slot = self._pending.get(run_id, {}).get(call_id)
-        if slot is None:
+        if slot is None or slot.event.is_set():
             return False
+        if self.store:
+            self.store.approval(run_id, call_id, "approved" if approved else "denied")
         slot.approved = approved
         slot.event.set()
         return True
@@ -195,8 +206,8 @@ def build_sandbox() -> SandboxConfig:
     return SandboxConfig(
         root=root,
         allow_write=os.getenv("AGENTLOOP_ALLOW_WRITE", "1") != "0",
-        allow_network=os.getenv("AGENTLOOP_ALLOW_NETWORK", "1") != "0",
-        allow_python=os.getenv("AGENTLOOP_ALLOW_PYTHON", "1") != "0",
+        allow_network=os.getenv("AGENTLOOP_ALLOW_NETWORK", "0") != "0",
+        allow_python=os.getenv("AGENTLOOP_ALLOW_PYTHON", "0") != "0",
     )
 
 
@@ -205,8 +216,19 @@ def create_app(
     sandbox: SandboxConfig | None = None,
     approval_timeout: float = 120.0,
     with_retail: bool | None = None,
+    database: str | Path | None = None,
+    api_token: str | None = None,
 ) -> FastAPI:
+    store = RunStore(database if database is not None else os.getenv("AGENTLOOP_DATABASE", ":memory:"))
+    token = api_token if api_token is not None else os.getenv("AGENTLOOP_API_TOKEN", "")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        store.close()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="agentloop",
         version=__version__,
         description="A hand-written agent loop with an observable event stream.",
@@ -214,7 +236,7 @@ def create_app(
 
     cfg = sandbox or build_sandbox()
     registry = build_default_registry(cfg)
-    broker = ApprovalBroker(timeout=approval_timeout)
+    broker = ApprovalBroker(timeout=approval_timeout, store=store)
 
     # 售后工具包和通用工具挂在一起，因为这个场景才是控制台真正的用途——没有它，
     # 示例 prompt 里提到的那些订单，服务端根本没听说过。
@@ -228,8 +250,29 @@ def create_app(
     if with_retail:
         from .domains.retail import RetailStore, build_retail_registry
 
-        retail_store = RetailStore()
+        retail_store = RetailStore(now=datetime(2026, 8, 31, 12, tzinfo=timezone.utc))
         registry, retail_store = build_retail_registry(retail_store, registry=registry)
+
+    app.state.store = store
+
+    @app.middleware("http")
+    async def authenticate(request: Request, call_next):
+        if token and request.url.path.startswith("/api/"):
+            supplied = request.headers.get("authorization", "")
+            if not hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode()):
+                return JSONResponse({"detail": "authentication required"}, status_code=401)
+        return await call_next(request)
+
+    @app.get("/api/runs")
+    async def recent_runs() -> dict[str, Any]:
+        return {"runs": store.recent()}
+
+    @app.get("/api/runs/{run_id}")
+    async def saved_run(run_id: str) -> dict[str, Any]:
+        saved = store.get(run_id)
+        if saved is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        return saved
 
     app.state.sandbox = cfg
     app.state.registry = registry
@@ -284,15 +327,18 @@ def create_app(
 
     @app.post("/api/run")
     async def run(req: RunRequest, request: Request) -> StreamingResponse:
+        if req.provider and req.provider.strip().lower().startswith("replay"):
+            raise HTTPException(status_code=400, detail="replay providers are CLI-only")
         try:
             provider = build_provider(req.provider)
         except ProviderNotConfigured as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         tool_registry = registry
-        if req.tools:
+        if req.tools is not None:
             unknown = [n for n in req.tools if n not in registry]
             if unknown:
+                await provider.aclose()
                 raise HTTPException(
                     status_code=400, detail=f"unknown tools: {', '.join(unknown)}"
                 )
@@ -308,6 +354,7 @@ def create_app(
         )
 
         async def body() -> AsyncIterator[str]:
+            store.start(run_id, req.task)
             # 在循环开始之前就发出去，这样客户端不用等第一次模型调用就能把头部
             # （provider、模型、run id）渲染出来。
             yield sse(
@@ -321,14 +368,16 @@ def create_app(
                 },
             )
             try:
-                async for ev in run_stream(agent, req.task, run_id=run_id):
-                    if await request.is_disconnected():
-                        # 在这里 return 会退出 `async for`，从而触发 run_stream
-                        # 里「消费者放弃」的那条分支，把底下这次运行取消掉。
-                        # 不这么做，就会留一次模型调用继续为一个早就走人的客户端
-                        # 烧 token。
-                        return
-                    yield sse(ev.type, ev.to_dict())
+                async with aclosing(run_stream(agent, req.task, run_id=run_id)) as events:
+                    async for ev in events:
+                        if await request.is_disconnected():
+                            # 在这里 return 会退出 `async for`，从而触发 run_stream
+                            # 里「消费者放弃」的那条分支，把底下这次运行取消掉。
+                            # 不这么做，就会留一次模型调用继续为一个早就走人的客户端
+                            # 烧 token。
+                            return
+                        store.append(run_id, ev.to_dict())
+                        yield sse(ev.type, ev.to_dict())
             except Exception as exc:  # noqa: BLE001
                 # `Agent.run` 不会抛异常，所以走到这里说明是桥接层或者编码器坏
                 # 了。要告诉客户端，而不是默默把流关掉：一条被截断的 SSE 流看上
@@ -339,7 +388,9 @@ def create_app(
                 )
             finally:
                 broker.forget(run_id)
-                yield sse("done", {"run_id": run_id})
+                store.interrupt(run_id)
+                await provider.aclose()
+            yield sse("done", {"run_id": run_id})
 
         return StreamingResponse(
             body(),
@@ -376,4 +427,4 @@ def create_app(
     return app
 
 
-app = create_app()
+# Use `uvicorn agentloop.server:create_app --factory` to avoid import-time state.

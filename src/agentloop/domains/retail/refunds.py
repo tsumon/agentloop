@@ -253,7 +253,18 @@ def quote_refund(
             f"unknown reason {reason!r}; valid reasons: {', '.join(sorted(VALID_REASONS))}"
         )
 
-    wanted = {str(r["sku"]): int(r.get("qty", 1)) for r in returns}
+    wanted: dict[str, int] = {}
+    for returned in returns:
+        sku = str(returned["sku"])
+        if sku in wanted:
+            raise RefundError(f"duplicate return sku {sku}")
+        wanted[sku] = int(returned.get("qty", 1))
+    previously_returned: dict[str, int] = {}
+    for receipt in order.get("refunds", []):
+        for line in receipt.get("return_lines", []):
+            sku = str(line["sku"])
+            previously_returned[sku] = previously_returned.get(sku, 0) + int(line["qty"])
+
     if not wanted:
         raise RefundError("no items specified; pass at least one sku to return")
 
@@ -267,9 +278,10 @@ def quote_refund(
     for sku, qty in wanted.items():
         if qty < 1:
             raise RefundError(f"qty for {sku} must be at least 1")
-        if qty > by_sku[sku]["qty"]:
+        remaining_qty = by_sku[sku]["qty"] - previously_returned.get(sku, 0)
+        if qty > remaining_qty:
             raise RefundError(
-                f"cannot return {qty} of {sku}; the order only has {by_sku[sku]['qty']}"
+                f"cannot return {qty} of {sku}; the order only has {remaining_qty} units remaining unreturned"
             )
 
     at_fault = reason in MERCHANT_FAULT_REASONS
@@ -281,6 +293,10 @@ def quote_refund(
         order_total_cents=order_total_cents(order),
         already_refunded_cents=sum(int(r["amount_cents"]) for r in order.get("refunds", [])),
     )
+
+    if any("return_lines" not in receipt for receipt in order.get("refunds", [])):
+        quote.eligible = False
+        quote.blockers.append("prior refund lacks item quantities; reconcile with a human before another refund")
 
     # -- 是否可退 ----------------------------------------------------------- #
 
@@ -353,10 +369,11 @@ def quote_refund(
     # -- 订单级调整 --------------------------------------------------------- #
 
     returning_everything = all(
-        wanted.get(i["sku"], 0) == i["qty"] for i in order["items"]
+        wanted.get(i["sku"], 0) + previously_returned.get(i["sku"], 0) == i["qty"] for i in order["items"]
     )
     if at_fault and returning_everything:
-        quote.shipping_refund_cents = int(order.get("shipping_cents", 0))
+        quote.shipping_refund_cents = max(0, int(order.get("shipping_cents", 0)) -
+            sum(int(r.get("shipping_refund_cents", 0)) for r in order.get("refunds", [])))
     elif at_fault and not returning_everything and order.get("shipping_cents"):
         quote.blockers.append(
             "shipping is only refunded when the whole order goes back"

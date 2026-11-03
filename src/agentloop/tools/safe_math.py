@@ -154,20 +154,20 @@ def _eval(node: ast.AST) -> Any:
 
     # -a、+a
     if isinstance(node, ast.UnaryOp):
-        op_type = type(node.op)
-        if op_type not in _UNARY_OPS:
-            raise ToolError(f"unary {op_type.__name__} is not allowed")
-        return _UNARY_OPS[op_type](_eval(node.operand))
+        unary_type = type(node.op)
+        if unary_type not in _UNARY_OPS:
+            raise ToolError(f"unary {unary_type.__name__} is not allowed")
+        return _UNARY_OPS[unary_type](_eval(node.operand))
 
     # 1 < 2 <= 3
     if isinstance(node, ast.Compare):
         left = _eval(node.left)
         for op, comparator in zip(node.ops, node.comparators):
-            op_type = type(op)
-            if op_type not in _COMPARE_OPS:
-                raise ToolError(f"comparison {op_type.__name__} is not allowed")
+            compare_type = type(op)
+            if compare_type not in _COMPARE_OPS:
+                raise ToolError(f"comparison {compare_type.__name__} is not allowed")
             right = _eval(comparator)
-            if not _COMPARE_OPS[op_type](left, right):
+            if not _COMPARE_OPS[compare_type](left, right):
                 return False
             left = right
         return True

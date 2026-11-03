@@ -186,7 +186,8 @@ ORDERS: dict[str, dict[str, Any]] = {
         ],
         "refunds": [
             {"refund_id": "RF-5001", "amount_cents": 12_800, "reason": "damaged_in_transit",
-             "created_at": "2026-08-29T12:31:00+08:00", "idempotency_key": "seed-rf-5001"},
+             "created_at": "2026-08-29T12:31:00+08:00", "idempotency_key": "seed-rf-5001",
+             "return_lines": [{"sku": "GR-COFFEE-1KG", "qty": 1}], "shipping_refund_cents": 0},
         ],
     },
     "SO-1005": {

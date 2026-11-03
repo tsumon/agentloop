@@ -39,3 +39,9 @@ eval-reports/
 docs/面试讲解框架.md
 docs/八股-Agent工程.md
 docs/简历片段.md
+
+
+# Local audit history can contain prompts and tool outputs.
+*.db
+*.db-*
+*.db.lock

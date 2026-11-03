@@ -98,7 +98,10 @@ def _registry_from_args(args: argparse.Namespace):
     if not getattr(args, "no_retail", False):
         from .domains.retail import RetailStore, build_retail_registry
 
-        reg, _store = build_retail_registry(RetailStore(), registry=reg)
+        from datetime import datetime, timezone
+
+        reg, _store = build_retail_registry(
+            RetailStore(now=datetime(2026, 8, 31, 12, tzinfo=timezone.utc)), registry=reg)
     return reg
 
 
@@ -202,6 +205,10 @@ def _serve(args: argparse.Namespace) -> int:
         print(dim("pip install 'agentloop[server]'"), file=sys.stderr)
         return 3
 
+    if args.host not in {"127.0.0.1", "localhost", "::1"}:
+        print(red("This local runtime only supports loopback binding; use a reviewed authenticated proxy."), file=sys.stderr)
+        return 2
+
     from .server import create_app
 
     app = create_app(sandbox=_sandbox_from_args(args), with_retail=not args.no_retail)
@@ -298,7 +305,8 @@ def _doctor(args: argparse.Namespace) -> int:
         print(f"  url                    {base}")
         res = probe_endpoint(raw_id, base)
         if res["ok"]:
-            models = res.get("models") or []
+            raw_models = res.get("models")
+            models = [str(model) for model in raw_models] if isinstance(raw_models, list) else []
             print(f"  reachable              {green('yes')}")
             if models:
                 print(f"  models served          {', '.join(models[:6])}")
@@ -522,7 +530,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-files", action="store_true", help="disable file tools entirely")
         sp.add_argument("--no-write", action="store_true", help="read-only file access")
         sp.add_argument("--no-network", action="store_true", help="disable http_get and web_search")
-        sp.add_argument("--no-python", action="store_true", help="disable the python sandbox")
+        sp.add_argument("--no-python", action="store_true", default=True, help="disable host Python (default)")
+        sp.add_argument("--allow-python", dest="no_python", action="store_false", help="enable trusted host Python (not isolation)")
         sp.add_argument("--no-retail", action="store_true",
                         help="drop the after-sales tool pack, leaving only the generic tools")
 
@@ -548,6 +557,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=8000)
     s.add_argument("--log-level", default="info")
     sandbox_flags(s)
+    s.set_defaults(no_network=True, no_python=True)
+    s.add_argument("--allow-network", dest="no_network", action="store_false", help="enable trusted HTTP/search tools")
 
     # -- doctor --
     d = sub.add_parser("doctor", help="explain provider resolution and tool setup")

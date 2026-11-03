@@ -31,10 +31,11 @@ happy path 上，而在这几处：
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Awaitable, Callable, Optional
+from typing import Any, AsyncGenerator, Awaitable, Callable, Optional
 
 from .errors import ProviderError, ProviderNotConfigured
 from .prompts import DEFAULT_SYSTEM_PROMPT, LOOP_NUDGE, compaction_prompt
@@ -91,6 +92,14 @@ class AgentConfig:
 
     stream: bool = True
     retry: RetryPolicy = field(default_factory=RetryPolicy)
+
+    def __post_init__(self) -> None:
+        if self.approval_mode not in {"never", "dangerous", "always"}:
+            raise ValueError("approval_mode must be never, dangerous, or always")
+        if not math.isfinite(self.max_wall_clock_s) or self.max_wall_clock_s <= 0:
+            raise ValueError("max_wall_clock_s must be finite and positive")
+        if self.max_steps < 1 or self.max_tokens_total < 1:
+            raise ValueError("step and token budgets must be positive")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -195,11 +204,17 @@ class Agent:
                                detail=f"used {result.usage.total_tokens}")
                     break
 
-                messages = await self._maybe_compact(messages, step, run_id)
+                messages = await asyncio.wait_for(
+                    self._maybe_compact(messages, step, run_id),
+                    timeout=max(0, deadline - time.perf_counter()),
+                )
 
                 # -- 模型这一轮 --------------------------------------------- #
                 try:
-                    response = await self._call_model(messages, step, run_id)
+                    response = await asyncio.wait_for(
+                        self._call_model(messages, step, run_id),
+                        timeout=max(0, deadline - time.perf_counter()),
+                    )
                 except ProviderError as exc:
                     result.error = f"{type(exc).__name__}: {exc}"
                     self._emit("error", step, run_id, error=result.error, fatal=True)
@@ -231,6 +246,10 @@ class Agent:
                     stop = "final_answer"
                     self._emit("step_end", step, run_id, had_tool_calls=False)
                     break
+
+                call_ids = [call.id for call in response.message.tool_calls]
+                if any(not cid for cid in call_ids) or len(set(call_ids)) != len(call_ids):
+                    raise ValueError("provider returned empty or duplicate tool call IDs")
 
                 # -- 重复调用护栏 ------------------------------------------- #
                 aborted = False
@@ -269,8 +288,9 @@ class Agent:
                     break
 
                 # -- 行动 --------------------------------------------------- #
-                tool_results = await self._run_tools(
-                    response.message.tool_calls, step, run_id
+                tool_results = await asyncio.wait_for(
+                    self._run_tools(response.message.tool_calls, step, run_id),
+                    timeout=max(0, deadline - time.perf_counter()),
                 )
                 result.tool_results.extend(tool_results)
                 for tr in tool_results:
@@ -296,6 +316,10 @@ class Agent:
                 self._emit("guard", step, run_id, guard="max_steps",
                            detail=f"reached {self.config.max_steps} steps")
 
+        except asyncio.TimeoutError:
+            stop = "timeout"
+            self._emit("guard", step, run_id, guard="timeout",
+                       detail=f"exceeded {self.config.max_wall_clock_s}s; side effects may be uncertain")
         except asyncio.CancelledError:
             result.error = "cancelled"
             stop = "error"
@@ -305,6 +329,12 @@ class Agent:
             result.error = f"unhandled {type(exc).__name__}: {exc}"
             stop = "error"
             self._emit("error", step, run_id, error=result.error, fatal=True)
+
+        # Preserve the provider protocol after a timeout during tool execution.
+        if messages and messages[-1].role == "assistant" and messages[-1].tool_calls:
+            for call in messages[-1].tool_calls:
+                messages.append(ToolResult(call_id=call.id, name=call.name, ok=False,
+                    content="", error="execution interrupted; side effects may be uncertain").as_message())
 
         # 因为护栏而停下的运行，仍然欠用户一个答复。拿最后一条 assistant 文本
         # 比返回空字符串好：做到一半的进展通常也有价值。
@@ -527,7 +557,7 @@ async def run_stream(
     *,
     history: list[Message] | None = None,
     run_id: str | None = None,
-) -> AsyncIterator[Event]:
+) -> AsyncGenerator[Event, None]:
     """边发生边吐事件，然后结束。
 
     这是从循环的「推」式 sink 到 SSE 端点想要的「拉」式异步迭代器之间的桥。

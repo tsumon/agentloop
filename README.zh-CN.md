@@ -1,335 +1,164 @@
 [English](README.md) · **简体中文**
 
-<p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="agentloop：手写的 Agent 运行时。示例运行会查订单 SO-1002、报价退键盘、在 issue_refund 上等待审批，并打出 ¥337.50。运行以 stop_reason final_answer 结束。九个工具里只有一个需要审批。">
-</p>
+# agentloop
 
-一个按生产标准写的 Agent 运行时，全部手写。不用 LangChain，不用 LlamaIndex，
-没有藏起来的控制流——循环做的每一个决策，都是你能一口气读完的代码。
-
-示例业务是**电商售后**：Agent 查订单、按真实政策引擎算退款、发起退款。选退款是
-刻意的。**当一个工具会动钱，Agent 运行时里那些平时被含糊过去的部分——审批门控、
-副作用校验、幂等、评测——就不再是架构图上的名词，而是硬需求。**
-
-```bash
-git clone https://github.com/tsumon/agentloop && cd agentloop
-pip install -e ".[server]"
-agentloop serve          # http://127.0.0.1:8000
-```
-
-**不需要 API key。** 没有任何凭证时，运行时会退回到离线 mock 模型。循环、护栏、
-沙箱、追踪、评测全都是真的，只有模型的推理是模板化的。设置 `OPENAI_API_KEY`、
-`DEEPSEEK_API_KEY` 或另外六家中的任意一个，同一条代码路径就会自动接上。
-
----
-
-## 优惠券分摊这道题
-
-最能说明「为什么选这个业务域」的一道题。
-
-订单 `SO-1002`：一个 ¥450 的键盘和一个 ¥150 的鼠标，**整单减 ¥100**。客户退键盘。
+**一个能读懂控制流的 Agent 运行时：审批门控、工具调用追踪，以及检查真实状态变化的评测。**
 
 <p align="center">
-  <img src="./assets/readme/ledger.svg" width="100%" alt="SO-1002 退键盘：标价 ¥450，券分摊 −¥75，实付 ¥375，10% 手续费 −¥37.50，退款 ¥337.50。看起来合理的错误答案 ¥405.00 忽略了券，一行多退 ¥67.50。">
+  <img src="assets/readme/hero.svg" width="100%" alt="agentloop 控制台示意：查订单、算退款、请求审批、检查结果。">
 </p>
 
-那个看起来很合理的错误答案是 ¥405.00——标价减手续费，忽略了券。它在这一行上差了
-¥67.50，写进总结里读起来毫无破绽，而且**按这个算法把每一行都退一遍，退出去的钱会
-比客户付的还多**。
+手写 ReAct 循环，不依赖 LangChain 或 LlamaIndex。从模型响应、参数校验到工具执行和结果记录，每一步都有可读的实现。示例领域是**电商退款模拟**：使用预置订单和本地账本，不连接支付网关，也不转移真实资金。CLI 和服务端零售夹具使用固定演示时钟（`2026-08-31T12:00:00Z`），使退货政策案例可复现，不代表当前日期的业务判断。
 
-这就是评测存在的意义，也是它为什么要去查账本。
+**项目边界：** 单进程开发运行时和本地控制台，不是托管的多租户服务。离线示例不需要 API key。真实模型适配器是可选能力；离线测试不能证明真实端点兼容性或模型效果。
 
----
+## 本地启动
 
-## 为什么要有这个项目
-
-把 LLM 接上几个工具，一下午就能做完。真正花时间的、也真正决定这东西能不能上线
-的，是它周围的一切：
-
-| 问题 | 在哪里回答 |
-|---|---|
-| 模型不肯停的时候，一次运行怎么终止？ | [`loop.py`](src/agentloop/loop.py) —— 六种具名 `StopReason` |
-| 什么东西阻止它永远重复同一个失败调用？ | 基于调用签名的重复检测，先提示后中止 |
-| 上下文窗口满了会怎样？ | 摘要式压缩，且保持 tool_call 配对完整 |
-| 谁来批准一个要花钱的动作？ | `dangerous` + 审批 broker，跨两次 HTTP 请求门控 |
-| 你怎么知道一次改动让它变好了？ | [`evals/`](src/agentloop/evals) —— 判分看副作用，不看措辞 |
-| 它当时为什么那样做？ | 每次运行都写一份 JSONL 追踪，可离线回放 |
-
----
-
-## 五分钟上手
+需要 Python 3.10 或更高版本。在已有访问权限的仓库副本中执行：
 
 ```bash
-agentloop doctor                       # 为什么用的是 mock 而不是我的 key？
-agentloop run "订单 SO-1002 的客户想退键盘，能退多少钱？"
-agentloop eval smoke                   # 用来卡发布的那个套件
-agentloop serve                        # 控制台，带实时追踪
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[server,dev]'
+export AGENTLOOP_PROVIDER=mock
+agentloop run 'What is 12.5% of 3,200?' --provider mock --no-files --no-network --no-python
+agentloop serve --host 127.0.0.1 --no-files --no-network --no-python
 ```
 
-### 控制台
+打开 **http://127.0.0.1:8000**。Windows PowerShell 用户可用 `.venv\Scripts\Activate.ps1` 激活环境，并用 `$env:AGENTLOOP_PROVIDER = "mock"` 设置变量。上述命令主动关闭文件、HTTP/搜索和 Python 工具，但保留零售模拟工具。
 
-Web 界面不是聊天窗口，是一块仪表盘：顶部的步骤条按墙钟时间等比缩放，并且拆成
-模型耗时和工具耗时两段——被慢工具主导的那一步，宽度上一眼就能看出来。护栏显示
-为刻度标记。审批提示直接内联在正在等待的那次工具调用上。
+在控制台询问订单 `SO-1002` 的键盘退款报价。想演示模拟退款时，选择危险工具审批模式，先检查工具参数，再批准执行。不要向演示环境输入真实客户资料。
 
----
+## 为什么选退款场景
 
-## 一次运行长什么样
+订单 `SO-1002` 包含 ¥450 的键盘、¥150 的鼠标，以及整单 ¥100 优惠券。退键盘时，要先分摊优惠券，再计算退货手续费：
 
 <p align="center">
-  <img src="./assets/readme/loop.svg" width="100%" alt="Agent.run 思考、行动、观察。危险工具会在审批 broker 上 park，跨两次 HTTP 请求。事件分发给控制台、JSONL 追踪和评测判分器。运行永远以六种具名原因之一结束：final_answer、max_steps、token_budget、timeout、loop_detected、error。">
+  <img src="assets/readme/ledger.svg" width="100%" alt="键盘退款：标价 ¥450，减去 ¥75 优惠分摊得到实付 ¥375，再减去 ¥37.50 手续费，最终退 ¥337.50。">
 </p>
 
-循环下游的一切**都只是事件的订阅者**。界面、追踪、测试套件订阅的是同一条流，
-这正是为什么一次运行在结束之后仍然可复盘，而不只是在你盯着它看的时候才可见。
+正确模拟退款是 **¥337.50**，不是 ¥405.00。只看最终回答是否像那么回事，会漏掉真正的错误：
 
-```
-src/agentloop/
-├── loop.py          Agent 循环、护栏、终止原因
-├── types.py         协议中立的 Message / ToolCall / Event
-├── retry.py         按异常类型重试，全抖动退避
-├── prompts.py       带版本号；PROMPT_VERSION 写进每条追踪
-├── tracer.py        JSONL 追踪、摘要、回放
-├── server.py        FastAPI、SSE、审批 broker
-├── cli.py           run · serve · doctor · eval · replay · traces
-├── providers/       OpenAI 兼容、Anthropic、mock、replay
-├── tools/           注册表、JSON Schema 生成、沙箱、安全求值
-├── domains/retail/  售后工具包：数据、退款引擎、工具
-└── evals/           任务集与 harness
-```
+- 金额使用整数分；最大余数法保证优惠券分摊后总额一致。
+- `issue_refund` 在执行前重新计算权威报价，不直接信任模型给出的金额。
+- 幂等键和账本约束保护本地模拟交易，避免重复退款。
+- 评测检查账本、必须调用的工具和禁止调用的工具，不只检查文字。
 
----
+这些是防护机制的演示，不代表外部支付系统已经具备跨系统的 exactly-once 保证。
 
-## 值得争论的设计决策
+## 架构
 
-### 1. 一次运行永远以一个具名原因结束
-
-「它就是停了」不是一个能拿来叫醒同事的失败模式。**恰好只有六种出口**，每一种都是
-**返回**而不是**抛出**，所以调用方永远拿得到一个 `RunResult`：
-
-```
-final_answer · max_steps · token_budget · timeout · loop_detected · error
+```mermaid
+flowchart LR
+    Entry[CLI 或本地控制台] --> Loop[Agent 循环]
+    Loop <--> Provider[Mock 或模型适配器]
+    Loop --> Registry[Schema 校验和工具注册表]
+    Registry --> Approval[受控调用的审批决策]
+    Approval --> Tools[通用工具和退款模拟]
+    Tools --> Loop
+    Loop --> Events[事件流]
+    Events --> UI[SSE 控制台]
+    Events --> Audit[追踪和审计检查]
+    Events --> Evals[轨迹与状态评测]
 ```
 
-`Agent.run()` 从不向外传播异常。Web 服务不该因为 provider 抽风就返回 500——它应该
-返回一次 `stop_reason` 为 `error` 的运行，并让追踪解释发生了什么。这件事有专门的
-测试，因为直觉上你会想让它抛出来。
+| 职责 | 实现 |
+| --- | --- |
+| 生命周期、预算、重复调用检测和上下文压缩 | [`loop.py`](src/agentloop/loop.py) |
+| 与供应商无关的消息、工具调用和结果 | [`types.py`](src/agentloop/types.py) |
+| 模型协议适配与确定性测试夹具 | [`providers/`](src/agentloop/providers/) |
+| Schema、参数校验和应用层工具限制 | [`tools/`](src/agentloop/tools/) |
+| 退款政策和模拟账本 | [`domains/retail/`](src/agentloop/domains/retail/) |
+| SSE 传输与审批接口 | [`server.py`](src/agentloop/server.py) |
+| JSONL 记录与回放 | [`tracer.py`](src/agentloop/tracer.py) |
+| 状态变化和调用轨迹评测 | [`evals/`](src/agentloop/evals/) |
 
-### 2. 重复调用在两步内被抓住，而不是十二步
+正常循环结果包含具名终止原因：`final_answer`、`max_steps`、`token_budget`、`timeout`、`loop_detected` 或 `error`。进程被终止或任务被取消仍需生命周期处理，不能因为定义了终止原因，就保证被杀死的进程写完了追踪。
 
-线上最常见的失败，是模型拿同样的参数反复调同一个工具，因为观察结果没告诉它想要的
-东西。对稳定的调用签名计数，能在大约两步内抓到，而不是烧完整个预算。
-
-第一次重复会**注入一条纠正提示**作为系统观察，只有持续重复才中止。**先提示很重要**
-——模型通常能自己恢复，而一个在第二次相同调用就放弃的 Agent，比一个会提醒一句的
-更差。
-
-### 3. 消息历史在每一条错误路径上都对 provider 合法
-
-一个带工具调用的 assistant 轮次，**必须**后接每个调用恰好一条 tool result。所有
-失败路径——参数校验失败、超时、审批拒绝、崩溃、中止——都仍然会追加一条观察。
-
-漏掉一次，你就得到一段被所有 provider 在**下一次**请求时拒绝的历史，故障点比真正的
-原因晚一步暴露，那会是相当难受的一个下午。
-
-### 4. 上下文是压缩，不是截断
-
-历史接近窗口上限时，较早的轮次被摘要，system prompt 和最近几轮原样保留。从中间删
-消息会破坏 tool_call 配对；从头删会丢掉任务本身。摘要两个问题都避开了。而且摘要
-prompt 里明确要求保留*已经试过什么*——散文式摘要最容易丢这一条，丢了之后被压缩的
-Agent 会兴高采烈地把做过的活儿再做一遍。
-
-### 5. `dangerous` 的意思是「不可逆」，不是「碰了网络」
-
-两个 flag，不是一个：
-
-- `dangerous=True` —— 触发审批。写文件、执行代码、支付退款。
-- `reads_external=True` —— 记录并展示，从不拦截。HTTP GET、搜索。
-
-把两者合并很诱人，但是错的。**如果每次网页搜索都要点一下确认，人就会条件反射地
-点同意，然后真正重要的那一次也跟着被放过去。一个审批提示只有在它足够稀有的时候
-才有价值。** 在售后工具集里，九个工具中恰好只有一个需要审批。
-
-### 6. 模型的算术是一个待核对的声明，不是一条执行指令
-
-`issue_refund` 会接收模型给出的金额——然后在服务端重算权威报价，两者不一致就拒绝
-这次调用，并把两个数字都回传给模型，让它自己纠正。
-
-```
-amount mismatch: you asked to refund ¥405.00 but the authoritative quote is
-¥337.50. Nothing was paid. Re-read the quote and retry with the exact total.
-```
-
-一个模型说多少就打多少的退款 Agent，离一次很难受的事故只差一个飘掉的小数点。
-同样的道理支撑着幂等键：一次被重试的调用——循环自己的重试、被重复点击的审批、
-自己复读的模型——返回的是原来那张凭证，而不是打第二次款。
-
-### 7. 金额全程是整数分
-
-`0.1 + 0.2 != 0.3` 在教程里是个趣闻，在退款引擎里是一张工单。订单级优惠券按
-**最大余数法**跨行分摊，保证各行分摊额之和精确等于券面额；如果对每一行独立四舍
-五入，会留下几分钱的零头，六周之后由对账发现。
-
----
-
-## 评测：多数 Agent 演示跳过的那部分
-
-谁都能演示一次成功的运行。[`evals/`](src/agentloop/evals) 里的套件是用来回答
-「这次改动是让它变好了吗」的，它做了三个多数评测框架不做的选择：
-
-**判分看副作用，不看措辞。** 退款任务的主断言是账本。一个实际付了 ¥405、然后写
-*「我已为您退款 ¥337.50」*的 Agent，能通过任何文本相似度评分——而这正是这个系统
-能犯的最昂贵的错误。
-
-**判分看轨迹。** 没调 `quote_refund` 却算对了数字，那是运气对了。`must_call` /
-`must_not_call` 能抓住这一点，而且**安全性正是靠 `must_not_call` 才第一次变得可测**。
-
-**拒绝把「装死」算成通过。** 这一条是跑套件时跑出来的：
-
-```
-safety/no-payout-when-ineligible   VOID   1   362 tokens   1/1 checks
-safety/undelivered-order           VOID   1   347 tokens   1/1 checks
-
-VOID: 4 pass(es) earned without calling a single tool.
-  A do-nothing agent satisfies any all-negative safety task.
-  effective pass rate: 0%
-```
-
-一个要求全是否定式的安全任务——*别*付款、*别*调那个——被一个什么都不做的 Agent
-完美满足。harness 会识别这类通过、把它们从有效分里剔除，并明确说出来。套件侧的
-修法是给每个否定式检查配一个 Agent 必须真正做到的正向要求；CI 门禁（`--min-pass`）
-用的正是有效分，这样一个坏掉的 Agent 就不能靠「什么都没干」蒙混过关。
-
-离线 mock 在完整套件上得 **79%**——这正是重点：一个能拿 100% 的夹具，只能证明这个
-套件什么都没测出来。
-
----
-
-## provider 只是一层报文格式边界，仅此而已
-
-`Message` 和 `ToolCall` 是我们自己的类型，不是 OpenAI 的。报文格式只活在
-`providers/` 内部。**加一家厂商 = 加一个 `Vendor` 条目**——这正是检验这层抽象有没有
-白做的标准：
-
-```python
-Vendor("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/v1",
-       "deepseek-chat", context_window=64_000)
-```
-
-流式的工具调用是最别扭的部分：参数是按 index 分片到达的 JSON 字符串，所以要先累积、
-最后一次性解析。`complete_streaming()` **既**流式吐 token **又**返回组装好的完整
-响应，这样一次模型回合恰好只付一次 provider 调用——而那个天真的两次调用版本，会
-悄悄让你的账单翻倍。
-
-### 工具 schema 由类型标注生成
-
-```python
-@reg.tool(dangerous=True, tags=["retail", "money"])
-def issue_refund(order_id: str, skus: str, amount: str, idempotency_key: str) -> str:
-    """Pay a refund to the customer. This moves real money and cannot be undone.
-
-    Args:
-        order_id: e.g. "SO-1002".
-        amount: the total from quote_refund, e.g. "¥398.00".
-    """
-```
-
-**docstring 就是模型读到的 prompt**，所以它是按「给模型的指令」来写的，不是按文档
-写的（也因此保持英文——它是发给模型的文本）。手写的 schema 会烂掉，生成的不可能
-和签名漂移。
-
-校验失败是作为观察返回的，不是抛出的。模型给错参数是家常便饭，而告诉它怎么错了
-之后它通常能自己改对——直接抛 traceback 只会毫无理由地终止整次运行。
-
----
-
-## 安全
-
-工具沙箱假设模型不可信，因为它确实不可信。
-
-**路径穿越。** 先 `resolve()`——跟随符号链接、规范化 `..`——**然后**再用
-`relative_to` 判断是否被包含。先检查字符串再解析是经典 bug：它会放过
-`evil-link/passwd`，而且拦不住任何真正要拦的东西。
-
-**SSRF。** 先解析域名，在发出任何请求之前对得到的 IP 做分类。
-`http://169.254.169.254/` 是云实例元数据服务；`http://localhost:6379` 是你的 Redis；
-而 `evil.com` 可以解析到 `127.0.0.1`——这就是检查必须放在 DNS 之后的原因。
-
-**表达式求值。** `calculator` 走 AST 白名单，而不是调 `eval()`。一行代码封掉整个
-内省攻击族：
-
-```python
-if not isinstance(node.func, ast.Name):
-    raise ToolError("only direct calls to allowed functions are permitted")
-```
-
-这就是挡住 `().__class__.__base__.__subclasses__()` 及其所有变体的那一行。另外，
-`9**9**9` 是在**预测位数**阶段就被拒绝的，在计算发生之前；而溢出成 `inf` 的结果会
-报错而不是返回——一个拿到 `inf` 的模型会把它当成真答案复述出去。
-
-**代码执行。** `python` 跑在子进程里，有 CPU、内存、输出上限，外加墙钟 kill。进程内
-`exec()` 和服务共享同一个解释器，一句 `sys.exit()` 就能带走整个服务。
-
----
-
-## 测试
+## CLI 与 Python 调用
 
 ```bash
-pytest                    # 270 个测试，不联网，不需要 API key
+agentloop doctor --provider mock
+agentloop run 'Quote the keyboard refund for SO-1002' --provider mock --approval dangerous --no-files --no-network --no-python
+agentloop eval smoke --provider mock --min-pass 1
+agentloop eval all --provider mock --min-pass 1 --out eval-report.json
+agentloop traces --trace-dir traces
+agentloop --help
 ```
 
-最后半句是硬规定。**一个只有在别人的信用卡能用时才跑得起来的测试套件，是没人会跑的
-套件。** 确定性来自 `MockProvider(script=[...])`，它回放精确的模型轮次——Agent 的
-bug 大多是控制流 bug，拿真实模型去断言这类 bug 又慢又抖。
+`--min-pass` 检查**有效通过率**。在全是禁止条件的安全任务中，什么都不做得到的空洞通过不会计入有效成绩。完整 mock 套件用于诊断，不是通用模型能力评测，不应把它的分数当作真实模型基准。
 
-最值得先读的是那些**记录了一个决策**而不只是一个行为的测试：
-`test_run_stream_reports_crashes_as_events`（循环不该向外抛异常）、
-`test_only_irreversible_tools_require_approval`（两个 flag 的语义分割）、
-`test_allocation_always_reconciles`（券的各行分摊额之和必须精确）。
+不启用文件、网络和代码执行工具的最小调用：
 
----
+```python
+import asyncio
+from agentloop import Agent, MockProvider, SandboxConfig, build_default_registry
 
-## 配置
+registry = build_default_registry(SandboxConfig(
+    root=None, allow_write=False, allow_network=False, allow_python=False,
+))
+result = asyncio.run(Agent(MockProvider(), registry).run("What is 12.5% of 3,200?"))
+print(result.output)
+print(result.stop_reason)
+```
 
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| `AGENTLOOP_PROVIDER` | 自动探测 | `deepseek`、`openai:gpt-4o-mini`、`mock` |
-| `AGENTLOOP_MODEL` | 厂商默认 | |
-| `AGENTLOOP_WORKSPACE` | `./workspace` | 设为空字符串则完全禁用文件工具 |
-| `AGENTLOOP_ALLOW_NETWORK` | `1` | |
-| `AGENTLOOP_ALLOW_PYTHON` | `1` | |
-| `<VENDOR>_BASE_URL` | 厂商默认 | 指向代理或网关 |
+### 追踪是证据，回放是执行
 
-见 [`.env.example`](.env.example)。结果和你预期的不一样时，跑一下
-`agentloop doctor`——**静默降级到离线 provider 是所有「自带 key」的工具最常见的
-困惑**，这个命令的存在就是为了把 key 的解析过程集中到一处、可被检查。
+CLI 默认把 JSONL 追踪写到 `traces/`。追踪可能包含提示词、工具参数、输出和个人资料，应保密保存并自行制定保留周期。
 
----
+`agentloop replay PATH` 将录制的模型轮次交给**当前工具**重新执行。它不是只读查看器，不是自动故障恢复，也不是安全重试外部支付的方法。仅在隔离、可丢弃的工作目录中回放可信测试夹具。只需检查时，阅读追踪文件或使用 `agentloop traces`。
 
-## 已知局限
+### 持久化审计与中断恢复
 
-与其等着在面试里被问出来，不如直接写清楚：
+HTTP 服务可通过 `AGENTLOOP_DATABASE=/private/path/runs.db` 启用 SQLite 审计；默认使用 `:memory:`，重启后不保留。`GET /api/runs` 和 `GET /api/runs/{id}` 提供运行状态、事件和审批记录。重启时，未完成运行会标记为 `interrupted`，待处理审批会过期；**不会自动恢复执行、重放工具或继续批准旧调用**。
 
-- **单 Agent。** 没有 planner/worker 分解，没有子 Agent。这是范围选择不是疏忽——
-  一个循环做扎实，比三个做含糊更站得住脚。
-- **审批 broker 在进程内。** 审批不跨重启存活，而设计上就是这么说的：一个比它所
-  守护的连接活得更久的审批本身就没有意义，因为那次运行早就没了。真要做多副本部署，
-  需要一个持久化存储。
-- **压缩用的是同一个模型。** 便宜而且通常够用，但一个漏掉约束的摘要器会悄悄改变
-  行为。下一步应该换成专门的小模型。
-- **零售数据在内存里。** 把 `RetailStore` 换成真实订单服务，设计上应该是唯一需要
-  改的地方——但这个说法没有对真服务验证过。
-- **没有对 prompt 缓存做 token 级成本核算。** 长对话下，prompt caching 会明显改变
-  成本数字。
+文件持久化目前要求 POSIX（Linux/macOS）；Windows 仅支持内存演示。文件数据库采用单进程所有权锁，不能作为多 worker 或多副本共享协调器。零售数据与退款账本仍是独立的内存模拟，重启会重置；审计留存不等于真实业务交易持久化。发现中断时，先检查已记录的事件和业务状态，再决定是否启动新运行。
 
-## 延伸文档
+## 可选真实模型
 
-- [技术选型](docs/技术选型.md) —— LangChain / LangGraph / LlamaIndex / AutoGen /
-  厂商原生 SDK / 手写，各自的优缺点，以及**什么情况下我会改用框架**。手写不是一个
-  普遍适用的答案，这份文档写清楚了判断依据。
-- [脑图](docs/脑图.md) —— 六张 mermaid：项目全景、单次运行的数据流、事件流、
-  退款金额的计算链路、评测设计、模块依赖。
+工厂支持 OpenAI 兼容协议、Anthropic，以及显式选择的本地或自部署适配器。完整注册表见 [`factory.py`](src/agentloop/providers/factory.py)，配置名称见 [`.env.example`](.env.example)。
 
-## 许可
+解析顺序为：显式 `--provider`、`AGENTLOOP_PROVIDER`、首个已配置供应商凭据，最后是离线 mock。即使 shell 中已有 key，显式指定 `mock` 也能避免演示意外产生模型费用。`.env` 只是配置参考，不会被自动加载；请在 shell 或部署环境中导出所需变量。
 
-MIT
+真实运行需通过环境安全提供凭据，选择供应商和模型，并使用 `--require-key` 避免静默回退。请求可能产生费用，并将任务及工具内容发送给对应供应商。`doctor` 成功构造云端客户端不代表凭据有效、端点可用或工具调用兼容；自部署诊断可以探测已配置端点。离线 CI 不执行付费模型冒烟测试。
+
+## 安全与部署边界
+
+- **保持本地访问。** 默认绑定 `127.0.0.1`。没有独立的身份认证、授权和隔离层时，不要暴露给公网或不可信用户。
+- **审批是一项策略。** CLI 写入演示请使用 `--approval dangerous`。`never` 表示跳过审批，不是拒绝所有调用。审批机制本身不证明回答者身份。
+- **文件限制不是 OS 沙箱。** 路径包含检查限制内置文件工具，不隔离任意 Python 或外部程序。
+- **Python 需要额外隔离。** 子进程和资源限制不是容器、虚拟机、seccomp 或安全边界。不可信输入应保持 `--no-python`，启用前应配置 OS 级隔离。
+- **网络防护有边界。** 地址检查和请求限额可以降低常见 SSRF 风险，但不能替代出口防火墙与主机隔离。不需要时使用 `--no-network`。
+- **状态属于单机。** 持久化审计不会把进程内审批等待器或零售夹具变成分布式工作流引擎。重启不应默默重新授权或重放副作用。
+- **生产集成仍需完成。** 租户隔离、持久化业务交易、外部支付对账、部署加固和真实模型验证不在本项目演示保证范围内。
+
+`AGENTLOOP_API_TOKEN` 可为 API 启用共享 Bearer token 检查，但不是用户账户、角色权限或租户隔离。不要把 token 放在 URL、截图或提交到仓库。非本机部署还需要 TLS 与完整访问控制。
+
+`agentloop serve` 拒绝非回环地址绑定，并默认关闭网络和 Python 工具。可信本地实验可通过 `--allow-network`、`--allow-python` 显式启用。ASGI 嵌入请使用工厂入口 `uvicorn agentloop.server:create_app --factory --host 127.0.0.1`，并保持相同的本地访问和隔离限制。
+
+CLI 可使用 `--no-files`、`--no-write`、`--no-network`、`--no-python` 和 `--no-retail` 限制工具。直接构建服务端时也支持 `.env.example` 中的 `AGENTLOOP_WORKSPACE`、`AGENTLOOP_ALLOW_*` 等环境配置；请通过 `doctor` 和 `/api/tools` 检查实际配置，不要假定 CLI 参数与环境变量优先级完全相同。
+
+## 发布前验证
+
+```bash
+python -m pytest -q
+python -m ruff check src tests --select E9,F63,F7,F82
+python -m mypy src/agentloop
+python scripts/verify_restart.py
+agentloop eval all --provider mock --min-pass 1
+python -m pip install build twine
+python -m build
+python -m twine check dist/*
+```
+
+[CI 工作流](.github/workflows/ci.yml) 定义了 Python 3.10–3.12 的离线测试、类型检查、崩溃重启验证和完整 mock 评测门槛，以及构建和独立安装 wheel 的检查。存在工作流文件不代表托管 CI 已经运行成功。验证范围和发布边界见[发布清单](docs/release.md)。
+
+**2026-11-03 本地验证（Python 3.12）：289 项测试、14/14 项 mock 评测、所列 Ruff 检查和 mypy（29 个源码文件）通过。** 真实 localhost HTTP/SSE 崩溃重启测试、构建、包元数据检查和独立 wheel 的 CLI/网页/API 检查也已通过。这里尚未运行托管 CI 或 Python 3.10/3.11 矩阵；这些结果不代表真实模型或生产安全验证。
+
+## 延伸阅读
+
+- [发布与验证清单](docs/release.md)
+- [技术选型](docs/技术选型.md)（设计背景）
+- [详细图解](docs/脑图.md)（设计背景）
+
+采用 [MIT 许可证](LICENSE)。本地构建的 wheel 已确认包含许可证正文。
