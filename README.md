@@ -14,11 +14,11 @@ A hand-written ReAct loop, without LangChain or LlamaIndex. Follow the control f
 
 ## Release packages
 
-Authorized repository users can download the wheel, source archive and SHA-256 manifest from [v0.1.0](https://github.com/tsumon/agentloop/releases/tag/v0.1.0) once the release workflow completes. Verify with `sha256sum -c SHA256SUMS`, then install the downloaded wheel with `python -m pip install './agentloop-0.1.0-py3-none-any.whl[server]'`. This release stays in this private repository; it is not a PyPI publication or a deployed service.
+Download the wheel, source archive, and SHA-256 manifest from [v0.1.0](https://github.com/tsumon/agentloop/releases/tag/v0.1.0). Verify with `sha256sum -c SHA256SUMS`, then install the downloaded wheel with `python -m pip install './agentloop-0.1.0-py3-none-any.whl[server]'`. This MIT-licensed release is distributed via this public GitHub repository; it is not a PyPI publication or a deployed service.
 
 ## Start locally
 
-Requires Python 3.10 or newer. From your authorized checkout:
+Requires Python 3.10 or newer. From a local checkout:
 
 ```bash
 python -m venv .venv

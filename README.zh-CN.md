@@ -14,11 +14,11 @@
 
 ## 发布包
 
-有仓库访问权限的用户可在发布工作流完成后从 [v0.1.0](https://github.com/tsumon/agentloop/releases/tag/v0.1.0) 下载 wheel、源码归档和 SHA-256 校验清单。先运行 `sha256sum -c SHA256SUMS`，再使用 `python -m pip install './agentloop-0.1.0-py3-none-any.whl[server]'` 安装。发布保留在此私有仓库中，不上传 PyPI，也不部署服务。
+可从 [v0.1.0](https://github.com/tsumon/agentloop/releases/tag/v0.1.0) 下载 wheel、源码归档和 SHA-256 校验清单。先运行 `sha256sum -c SHA256SUMS`，再使用 `python -m pip install './agentloop-0.1.0-py3-none-any.whl[server]'` 安装。本发布以 MIT 许可证托管于此公开 GitHub 仓库，不上传 PyPI，也不部署服务。
 
 ## 本地启动
 
-需要 Python 3.10 或更高版本。在已有访问权限的仓库副本中执行：
+需要 Python 3.10 或更高版本。在本地克隆的仓库目录中执行：
 
 ```bash
 python -m venv .venv
